@@ -1,0 +1,11 @@
+{
+  "name": "lintel",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lintel brand landing site",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test",
+    "start": "node scripts/serve.mjs"
+  }
+}
