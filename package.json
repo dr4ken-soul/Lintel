@@ -2,7 +2,7 @@
   "name": "lintel",
   "version": "1.0.0",
   "private": true,
-  "description": "Lintel monorepo — the Next.js web app lives in web/",
+  "description": "Lintel monorepo: the Next.js web app lives in web/",
   "packageManager": "pnpm@9.15.9",
   "engines": {
     "node": ">=20.9.0"
@@ -22,5 +22,8 @@
     "verify:live": "node scripts/verify-live.mjs",
     "manifest": "node scripts/manifest.mjs",
     "check:secrets": "bash scripts/check-secrets.sh"
+  },
+  "devDependencies": {
+    "next": "15.5.29"
   }
 }
