@@ -1,0 +1,13 @@
+packages:
+  - 'web'
+
+# Reproducible installs: no release-age gate, so the lockfile is the only
+# source of truth for what ships.
+allowBuilds:
+  esbuild: true
+  protobufjs: true
+  tiny-secp256k1: true
+
+minimumReleaseAge: 0
+
+# Native packages that legitimately need their install scripts.

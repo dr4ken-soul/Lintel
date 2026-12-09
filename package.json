@@ -2,10 +2,25 @@
   "name": "lintel",
   "version": "1.0.0",
   "private": true,
-  "description": "Lintel brand landing site",
+  "description": "Lintel monorepo — the Next.js web app lives in web/",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=20.9.0"
+  },
   "scripts": {
-    "build": "node scripts/build.mjs",
-    "test": "node --test",
-    "start": "node scripts/serve.mjs"
+    "dev": "pnpm --filter lintel-web dev",
+    "build": "pnpm --filter lintel-web build",
+    "start": "pnpm --filter lintel-web start",
+    "typecheck": "pnpm --filter lintel-web typecheck",
+    "test": "pnpm --filter lintel-web test",
+    "test:e2e": "pnpm --filter lintel-web test:e2e",
+    "test:scripts": "node --test test/",
+    "build:static": "node scripts/build.mjs",
+    "serve:static": "node scripts/serve.mjs",
+    "deploy:onyx": "bash scripts/deploy-onyx.sh",
+    "seed:onyx": "bash scripts/seed-onyx.sh",
+    "verify:live": "node scripts/verify-live.mjs",
+    "manifest": "node scripts/manifest.mjs",
+    "check:secrets": "bash scripts/check-secrets.sh"
   }
 }

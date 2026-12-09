@@ -1,0 +1,83 @@
+{
+  "schema": "lintel.seed.v1",
+  "description": "Seed plan for the Lintel policy realm on Onyx. Each call is sent as a signed MsgCall in order. Adjust the argument lists here if the realm's exported signatures change; the seed script never hardcodes them.",
+  "policyRealm": "gno.land/r/deployer/lintel",
+  "calls": [
+    {
+      "label": "statute:single-outflow-cap",
+      "kind": "statute",
+      "pkgpath": "gno.land/r/deployer/lintel",
+      "func": "RegisterClause",
+      "args": [
+        "single-outflow-cap",
+        "MaxSingleOutflow",
+        "1000000ugnot"
+      ]
+    },
+    {
+      "label": "statute:recipient-allowlist",
+      "kind": "statute",
+      "pkgpath": "gno.land/r/deployer/lintel",
+      "func": "RegisterClause",
+      "args": [
+        "recipient-allowlist",
+        "RecipientAllowlist",
+        "g1linteltreasury0000000000000000000000000000000"
+      ]
+    },
+    {
+      "label": "statute:window-rate-cap",
+      "kind": "statute",
+      "pkgpath": "gno.land/r/deployer/lintel",
+      "func": "RegisterClause",
+      "args": [
+        "window-rate-cap",
+        "WindowCap",
+        "3",
+        "60"
+      ]
+    },
+    {
+      "label": "receipt:allowed",
+      "kind": "receipt-allowed",
+      "pkgpath": "gno.land/r/deployer/lintel",
+      "func": "CheckAndRecord",
+      "args": [
+        "AgentPayout",
+        "g1linteltreasury0000000000000000000000000000000",
+        "100000ugnot",
+        "single-outflow-cap"
+      ]
+    },
+    {
+      "label": "receipt:halted",
+      "kind": "receipt-halted",
+      "pkgpath": "gno.land/r/deployer/lintel",
+      "func": "RecordRefusal",
+      "args": [
+        "AgentPayout",
+        "g1lintelunlisted0000000000000000000000000000000",
+        "9000000ugnot",
+        "recipient-allowlist",
+        "recipient is not on the allowlist"
+      ]
+    }
+  ],
+  "queries": [
+    {
+      "label": "statutes",
+      "pkgpath": "gno.land/r/deployer/lintel",
+      "expr": "GetStatuteJSON()"
+    },
+    {
+      "label": "receipts",
+      "pkgpath": "gno.land/r/deployer/lintel",
+      "expr": "GetReceiptsJSON()"
+    },
+    {
+      "label": "stats",
+      "pkgpath": "gno.land/r/deployer/lintel",
+      "expr": "GetStatsJSON()"
+    }
+  ]
+}

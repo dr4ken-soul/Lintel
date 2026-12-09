@@ -1,0 +1,453 @@
+@import 'tailwindcss';
+
+/* --------------------------------------------------------------------------
+   Lintel design tokens
+   The palette is fixed and small: paper, sheet, ink, ink2, ink3, rule, pass,
+   halt, warn. Nothing else is allowed in the chrome.
+   -------------------------------------------------------------------------- */
+@theme {
+  --color-paper: #f6f4ef;
+  --color-sheet: #ffffff;
+  --color-ink: #141413;
+  --color-ink2: #5c5a54;
+  --color-ink3: #6e6b62;
+  --color-rule: #d9d5cb;
+  --color-pass: #0d6e4b;
+  --color-halt: #b42318;
+  --color-warn: #9a6700;
+
+  --font-display: var(--font-newsreader), 'Newsreader', 'Iowan Old Style', Georgia, serif;
+  --font-ui: var(--font-instrument), 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+
+  /* Radius never exceeds 2px. The scale exists so utilities stay honest. */
+  --radius-xs: 0px;
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-xl: 2px;
+  --radius-2xl: 2px;
+  --radius-3xl: 2px;
+  --radius-4xl: 2px;
+
+  /* Motion. Always on: there is no reduced-motion branch in the system. */
+  --motion-120: 120ms;
+  --motion-180: 180ms;
+  --motion-240: 240ms;
+  --motion-480: 480ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+}
+
+:root {
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  /* Hard rule for the whole system: nothing rounds past 2px. */
+  border-radius: 2px !important;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  font-variant-numeric: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  background: var(--color-ink);
+  color: var(--color-sheet);
+  padding: 12px 20px;
+}
+
+.skip-link:focus {
+  left: 12px;
+  top: 12px;
+}
+
+/* ---- Native canvas backdrop -------------------------------------------- */
+/* The backdrop is drawn by a real <canvas> (see components/canvas.tsx):
+   faint registration marks on paper. This element only hosts it. */
+
+.canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.canvas-surface {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ---- Living Statute Sheet ---------------------------------------------- */
+/* A statute is presented as a sheet of ruled paper: a header block, an
+   index column and a body column, separated by hairlines rather than cards. */
+
+.sheet {
+  background: var(--color-sheet);
+  border: 1px solid var(--color-rule);
+  position: relative;
+}
+
+.sheet::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: linear-gradient(to bottom, rgba(20, 20, 19, 0.03) 1px, transparent 1px);
+  background-size: 100% 28px;
+}
+
+.sheet-body {
+  position: relative;
+}
+
+.sheet-row {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  border-top: 1px solid var(--color-rule);
+}
+
+.sheet-row:first-child {
+  border-top: 0;
+}
+
+.sheet-index {
+  border-right: 1px solid var(--color-rule);
+  padding: 18px 14px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--color-ink3);
+  text-transform: uppercase;
+}
+
+.sheet-cell {
+  padding: 18px 20px;
+}
+
+.sheet-head {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 24px;
+  align-items: start;
+  padding: 28px;
+  border-bottom: 1px solid var(--color-ink);
+}
+
+.sheet-title {
+  font-family: var(--font-display);
+  font-size: clamp(30px, 4vw, 48px);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+
+.sheet-sub {
+  margin: 12px 0 0;
+  color: var(--color-ink2);
+  font-size: 15px;
+  line-height: 1.6;
+  max-width: 62ch;
+}
+
+.stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid currentColor;
+  padding: 6px 12px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.stamp-allowed {
+  color: var(--color-pass);
+}
+
+.stamp-halted {
+  color: var(--color-halt);
+}
+
+.stamp-live {
+  color: var(--color-pass);
+  border-color: var(--color-pass);
+}
+
+.stamp-muted {
+  color: var(--color-ink3);
+}
+
+.stamp-warn {
+  color: var(--color-warn);
+}
+
+/* ---- Customs Crossing Ledger ------------------------------------------ */
+/* The ledger is a ruled book: every crossing is a line with a hairline
+   above it, never a floating card. */
+
+.ledger {
+  border-top: 1px solid var(--color-ink);
+}
+
+.ledger-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas:
+    'height verdict'
+    'action action'
+    'recipient recipient'
+    'amount amount';
+  gap: 8px 16px;
+  align-items: baseline;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--color-rule);
+}
+
+.ledger-row > :nth-child(1) {
+  grid-area: height;
+}
+
+.ledger-row > :nth-child(2) {
+  grid-area: action;
+}
+
+.ledger-row > :nth-child(3) {
+  grid-area: recipient;
+}
+
+.ledger-row > :nth-child(4) {
+  grid-area: amount;
+}
+
+.ledger-row > :nth-child(5) {
+  grid-area: verdict;
+  justify-self: end;
+}
+
+@media (min-width: 900px) {
+  .ledger-row {
+    grid-template-columns: 64px 1.4fr 1fr 1fr 132px;
+    grid-template-areas: 'height action recipient amount verdict';
+    gap: 16px;
+  }
+
+  .ledger-row > :nth-child(5) {
+    justify-self: auto;
+  }
+}
+
+.ledger-head {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--color-ink3);
+  padding-bottom: 10px;
+}
+
+.ledger-mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Shell -------------------------------------------------------------- */
+
+.shell {
+  position: relative;
+  z-index: 1;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.shell-main {
+  flex: 1;
+  /* Clears the fixed h-16 mobile bottom bar. */
+  padding-bottom: 5rem;
+}
+
+@media (min-width: 768px) {
+  .shell-main {
+    padding-bottom: 0;
+  }
+}
+
+.eyebrow {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--color-ink2);
+}
+
+.eyebrow::before {
+  content: '';
+  display: inline-block;
+  width: 26px;
+  height: 2px;
+  background: var(--color-ink);
+}
+
+.section-index {
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--color-rule);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+  color: var(--color-ink3);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 20px;
+  background: var(--color-ink);
+  color: var(--color-sheet);
+  border: 1px solid var(--color-ink);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--motion-180) var(--ease-standard),
+    color var(--motion-180) var(--ease-standard);
+}
+
+.btn:hover {
+  background: var(--color-ink2);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-pass {
+  background: var(--color-pass);
+  color: var(--color-sheet);
+  border-color: var(--color-pass);
+}
+
+.btn-pass:hover {
+  background: var(--color-ink);
+  border-color: var(--color-ink);
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--color-ink);
+  border-color: var(--color-rule);
+}
+
+.btn-ghost:hover {
+  background: var(--color-sheet);
+  border-color: var(--color-ink);
+}
+
+.text-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 500;
+  border-bottom: 1px solid var(--color-ink);
+  padding-bottom: 3px;
+}
+
+.field {
+  width: 100%;
+  background: var(--color-sheet);
+  border: 1px solid var(--color-rule);
+  padding: 12px 14px;
+  font-size: 14px;
+}
+
+.field::placeholder {
+  color: var(--color-ink3);
+}
+
+.prose-lintel {
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.prose-lintel h1,
+.prose-lintel h2,
+.prose-lintel h3 {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+  margin: 24px 0 10px;
+}
+
+.prose-lintel p {
+  margin: 0 0 12px;
+}
+
+.prose-lintel ul,
+.prose-lintel ol {
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+
+.prose-lintel code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: rgba(20, 20, 19, 0.06);
+  padding: 1px 5px;
+}
