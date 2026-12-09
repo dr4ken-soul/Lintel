@@ -6,7 +6,11 @@ settings:
 
 importers:
 
-  .: {}
+  .:
+    devDependencies:
+      next:
+        specifier: 15.5.29
+        version: 15.5.29(@babel/core@7.29.17)(@playwright/test@1.65.2)(@types/node@22.20.7)(react-dom@19.1.10(react@19.1.10))(react@19.1.10)
 
   web:
     dependencies:
