@@ -39,7 +39,7 @@ const jetbrains = localFont({
 
 export const metadata: Metadata = {
   title: {
-    default: 'Lintel — statutes that live onchain',
+    default: 'Lintel: statutes that live onchain',
     template: '%s · Lintel',
   },
   description:

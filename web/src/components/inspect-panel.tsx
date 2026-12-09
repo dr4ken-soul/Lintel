@@ -133,15 +133,15 @@ export function InspectPanel({ policyPackage, codeExecutionDisabled }: InspectPa
           <dl className="mt-4 space-y-3 text-[14px]">
             <div>
               <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">Clause</dt>
-              <dd className="ledger-mono mt-1">{result.verdict.clause || '—'}</dd>
+              <dd className="ledger-mono mt-1">{result.verdict.clause || 'unknown'}</dd>
             </div>
             <div>
               <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">Code</dt>
-              <dd className="ledger-mono mt-1">{result.verdict.code || '—'}</dd>
+              <dd className="ledger-mono mt-1">{result.verdict.code || 'not available'}</dd>
             </div>
             <div>
               <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">Reason</dt>
-              <dd className="mt-1 leading-relaxed">{result.verdict.reason || '—'}</dd>
+              <dd className="mt-1 leading-relaxed">{result.verdict.reason || 'not available'}</dd>
             </div>
           </dl>
 

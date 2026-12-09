@@ -4,7 +4,7 @@ import { LivingStatuteHome } from '@/components/living-statute-home';
 import { loadRealmView } from '@/lib/gno/server';
 
 export const metadata: Metadata = {
-  title: 'Lintel — the Living Statute Sheet',
+  title: 'Lintel: the Living Statute Sheet',
   description:
     'Write a plain-language rule, compile it into deterministic Gno, and halt any crossing call that violates it on Onyx.',
 };
@@ -19,19 +19,17 @@ export default async function HomePage() {
   const realm = await loadRealmView();
 
   return (
-    <>
+    <LivingStatuteHome
+      clauses={realm.statutes}
+      receipts={realm.receipts}
+      stats={realm.stats}
+      error={realm.error}
+      codeExecutionDisabled={realm.codeExecutionDisabled}
+      nodeState={realm.nodeStatus.state}
+      policyPackage={realm.policyPackage}
+      treasuryPackage={realm.treasuryPackage}
+    >
       <HomeHero />
-
-      <LivingStatuteHome
-        clauses={realm.statutes}
-        receipts={realm.receipts}
-        stats={realm.stats}
-        error={realm.error}
-        codeExecutionDisabled={realm.codeExecutionDisabled}
-        nodeState={realm.nodeStatus.state}
-        policyPackage={realm.policyPackage}
-        treasuryPackage={realm.treasuryPackage}
-      />
-    </>
+    </LivingStatuteHome>
   );
 }

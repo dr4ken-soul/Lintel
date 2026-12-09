@@ -43,12 +43,28 @@ export interface CrossingVerdict {
 export interface NodeStatus {
   state: 'live' | 'offline';
   chainId: string;
-  blockHeight: number;
+  /** The node height, or undefined when the node did not report one. */
+  blockHeight: number | undefined;
   message: string;
 }
 
+/**
+ * The realm counters.
+ *
+ * Every field is null when the node did not report it. A counter that was
+ * never read is unknown, never zero.
+ */
+export interface LiveStats {
+  checks: number | null;
+  allowed: number | null;
+  halted: number | null;
+  breakerTripped: boolean | null;
+  windowSeconds: number | null;
+}
+
 export interface LivePolicy {
-  stats: { checks: number; allowed: number; halted: number; breakerTripped: boolean; windowSeconds: number };
+  /** The counters, or null when the stats query did not answer. */
+  stats: LiveStats | null;
   statutes: { id: string; kind: string; param: string; enabled: boolean }[];
   receipts: {
     id: string;
@@ -58,7 +74,8 @@ export interface LivePolicy {
     verdict: 'ALLOWED' | 'HALTED';
     clause: string;
     reason: string;
-    height: number;
+    /** The block height of the receipt, or null when the realm reported none. */
+    height: number | null;
   }[];
 }
 
@@ -108,6 +125,27 @@ function asNumber(value: unknown, fallback = 0): number {
   return fallback;
 }
 
+/** Read a number the node reported, or null when it reported none. */
+function asNumberOrNull(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+/** Read a boolean the node reported, or null when it reported none. */
+function asBooleanOrNull(value: unknown): boolean | null {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'true' || normalized === '1' || normalized === 'enabled') return true;
+    if (normalized === 'false' || normalized === '0' || normalized === 'disabled') return false;
+  }
+  return null;
+}
+
 function asBoolean(value: unknown, fallback = false): boolean {
   if (typeof value === 'boolean') return value;
   if (typeof value === 'string') {
@@ -129,7 +167,12 @@ export function parseAmount(text: string): number | null {
 
 /** Escape a string for a Gno string literal in a qeval expression. */
 export function gnoString(text: string): string {
-  return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"`;
+  return `"${text
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, '\\n')
+    .replace(/\r/g, '\\r')
+    .replace(/\t/g, '\\t')}"`;
 }
 
 /**
@@ -293,16 +336,17 @@ export async function simulateCrossing(
 export async function readNodeStatus(rpc: OnyxRpc): Promise<NodeStatus> {
   try {
     const status = await rpc.status();
-    const height = Number(status.sync_info?.latest_block_height ?? 0);
+    const rawHeight = status.sync_info?.latest_block_height;
+    const height = rawHeight === undefined || rawHeight === '' ? null : Number(rawHeight);
     return {
       state: 'live',
       chainId: status.node_info?.network ?? '',
-      blockHeight: Number.isFinite(height) ? height : 0,
+      blockHeight: height !== null && Number.isFinite(height) ? height : null,
       message: 'node reachable',
     };
   } catch (error) {
     const info = rpcErrorInfo(error);
-    return { state: 'offline', chainId: '', blockHeight: 0, message: info.message };
+    return { state: 'offline', chainId: '', blockHeight: null, message: info.message };
   }
 }
 
@@ -341,13 +385,15 @@ export async function readPolicyRealm(rpc: OnyxRpc, policyPackage: string): Prom
   const receipts = Array.isArray(receiptJson?.receipts) ? receiptJson.receipts : [];
 
   return {
-    stats: {
-      checks: asNumber(statsJson?.checks, 0),
-      allowed: asNumber(statsJson?.allowed, 0),
-      halted: asNumber(statsJson?.halted, 0),
-      breakerTripped: asBoolean(statsJson?.breakerTripped, false),
-      windowSeconds: asNumber(statsJson?.windowSeconds, 0),
-    },
+    stats: statsJson
+      ? {
+          checks: asNumberOrNull(statsJson.checks),
+          allowed: asNumberOrNull(statsJson.allowed),
+          halted: asNumberOrNull(statsJson.halted),
+          breakerTripped: asBooleanOrNull(statsJson.breakerTripped),
+          windowSeconds: asNumberOrNull(statsJson.windowSeconds),
+        }
+      : null,
     statutes: clauses
       .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object')
       .map((entry) => ({
@@ -368,7 +414,7 @@ export async function readPolicyRealm(rpc: OnyxRpc, policyPackage: string): Prom
           verdict: raw === 'ALLOWED' ? ('ALLOWED' as const) : ('HALTED' as const),
           clause: asString(entry.clause),
           reason: asString(entry.reason),
-          height: asNumber(entry.height, 0),
+          height: asNumberOrNull(entry.height),
         };
       }),
   };

@@ -2,10 +2,15 @@
 
 import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
 import { initialState, stateReducer, type LintelAction, type LintelState } from '@/lib/state/store';
+import type { ReceiptAction } from '@/lib/wallet/receipt';
+import type { ReceiptTab } from '@/lib/state/store';
+import { ReceiptDialog } from './dialog';
 
 interface LintelContextValue {
   state: LintelState;
   dispatch: (action: LintelAction) => void;
+  openReceipt: (action: ReceiptAction, tab?: ReceiptTab) => void;
+  closeReceipt: () => void;
 }
 
 const LintelContext = createContext<LintelContextValue | null>(null);
@@ -18,7 +23,8 @@ const PROBE_INTERVAL_MS = 30_000;
  *
  * The provider owns the single network probe: the header badge and the
  * footer colophon both read the same `/api/health` result, so the chrome
- * can never show two different stories about the chain.
+ * can never show two different stories about the chain. It also owns the
+ * global transaction receipt, so every action uses one dialog.
  */
 export function StateProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(stateReducer, initialState);
@@ -63,8 +69,21 @@ export function StateProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const value = useMemo(() => ({ state, dispatch }), [state]);
-  return <LintelContext.Provider value={value}>{children}</LintelContext.Provider>;
+  const value = useMemo<LintelContextValue>(
+    () => ({
+      state,
+      dispatch,
+      openReceipt: (action, tab) => dispatch({ type: 'receipt/open', payload: { action, tab } }),
+      closeReceipt: () => dispatch({ type: 'receipt/close' }),
+    }),
+    [state],
+  );
+  return (
+    <LintelContext.Provider value={value}>
+      {children}
+      <ReceiptDialog receipt={state.receipt} dispatch={dispatch} closeReceipt={value.closeReceipt} />
+    </LintelContext.Provider>
+  );
 }
 
 export function useLintel(): LintelContextValue {

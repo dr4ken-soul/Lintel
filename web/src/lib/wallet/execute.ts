@@ -3,7 +3,7 @@
  *
  * The browser never holds a key: the crossing is signed by the wallet
  * extension and broadcast by it. When the extension or the SDK is missing,
- * the failure is reported verbatim — no transaction hash is invented.
+ * the failure is reported verbatim. No transaction hash is invented.
  */
 
 export interface ExecuteInput {

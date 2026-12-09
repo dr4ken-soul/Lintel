@@ -1,63 +1,88 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { buildRedteamMessages, callGroq, parseGroqContent } from '@/lib/groq';
+import {
+  GroqError,
+  REDTEAM_MODEL,
+  RedteamOutputSchema,
+  buildRedteamMessages,
+  callGroq,
+  getGroqRateLimiter,
+  parseGroqContent,
+} from '@/lib/groq';
+import type { ApiErrorBody, RedteamResponseBody } from '@/lib/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const RedteamRequest = z.object({
-  kind: z.string().min(3).max(80),
-  param: z.string().max(400).optional().default(''),
+  rule: z.string().min(1).max(4000),
+  target: z.string().min(1).max(400),
+  n: z.number().int().min(1).max(5),
 });
 
+function errorResponse(error: string, code: ApiErrorBody['code'], status: number): NextResponse {
+  return NextResponse.json({ error, code } satisfies ApiErrorBody, { status });
+}
+
 /**
- * POST /api/redteam — generate adversarial crossing cases for a clause using
- * Groq, so an operator can see what the statute actually stops.
+ * POST /api/redteam. Generates adversarial crossing cases for a rule using
+ * the pinned red-team model, so an operator can see what the statute actually
+ * stops. The API key is read from the server environment only.
  */
 export async function POST(request: Request) {
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: 'invalid JSON body', code: 'BAD_REQUEST' }, { status: 400 });
+    return errorResponse('invalid JSON body', 'INVALID_INPUT', 400);
   }
 
   const parsed = RedteamRequest.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues.map((issue) => issue.message).join('; '), code: 'BAD_REQUEST' },
-      { status: 400 },
+    return errorResponse(
+      parsed.error.issues.map((issue) => issue.message).join('; '),
+      'INVALID_INPUT',
+      400,
     );
   }
 
   const apiKey = process.env.GROQ_API_KEY ?? '';
   if (!apiKey) {
-    return NextResponse.json(
-      {
-        error: 'GROQ_API_KEY is not configured on the server, so the red-team cases cannot be generated.',
-        code: 'GROQ_NOT_CONFIGURED',
-      },
-      { status: 503 },
+    return errorResponse(
+      'GROQ_API_KEY is not configured on the server, so the red-team cases cannot be generated.',
+      'GROQ_KEY_MISSING',
+      401,
     );
   }
 
+  const startedAt = Date.now();
   try {
-    const completion = await callGroq(
-      buildRedteamMessages(parsed.data.kind, parsed.data.param ?? ''),
-      apiKey,
+    const completion = await getGroqRateLimiter().run(() =>
+      callGroq({
+        messages: buildRedteamMessages(parsed.data),
+        apiKey,
+        model: REDTEAM_MODEL,
+      }),
     );
     const content = parseGroqContent(completion.content);
-    if (content === null) {
-      return NextResponse.json(
-        { error: 'the model did not return a JSON case list', code: 'BAD_MODEL_OUTPUT' },
-        { status: 502 },
-      );
+    const output = RedteamOutputSchema.safeParse(content);
+    if (!output.success) {
+      return errorResponse('the model did not return a valid attack list', 'GROQ_UPSTREAM', 502);
     }
-    return NextResponse.json({ ok: true, result: content });
+    const payload: RedteamResponseBody = {
+      attacks: output.data.attacks,
+      model: REDTEAM_MODEL,
+      elapsedMs: Date.now() - startedAt,
+    };
+    return NextResponse.json(payload);
   } catch (error) {
-    return NextResponse.json(
-      { error: (error as Error).message, code: 'GROQ_REQUEST_FAILED' },
-      { status: 502 },
+    if (error instanceof GroqError) {
+      return errorResponse(error.message, error.code, error.status);
+    }
+    return errorResponse(
+      (error as Error).message || 'the red-team request failed',
+      'GROQ_UPSTREAM',
+      502,
     );
   }
 }

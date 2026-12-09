@@ -13,12 +13,25 @@
 // an error whose message mentions the setting. That condition is reported as the
 // explicit code RPC_CODE_EXEC_DISABLED so callers can distinguish "the node
 // policy forbids this query" from "the realm is broken".
+//
+// Endpoint selection: an ordered list of RPC URLs is tried in turn. The first
+// URL that answers is used for the rest of the session. The official Onyx
+// endpoint comes first and the BonyNode alternative second; the chain id is
+// always onyx-1.
 
 import { Buffer } from 'node:buffer';
 
 export const RPC_CODE_EXEC_DISABLED = 'RPC_CODE_EXEC_DISABLED';
 export const RPC_QUERY_FAILED = 'RPC_QUERY_FAILED';
 export const RPC_TRANSPORT_ERROR = 'RPC_TRANSPORT_ERROR';
+
+// The official Onyx endpoint and the BonyNode alternative, in that order.
+export const DEFAULT_RPC_URLS = [
+  'https://rpc.onyx.testnets.gno.land:443',
+  'https://gno-onyx-rpc.bonynode.online',
+];
+
+export const DEFAULT_CHAIN_ID = 'onyx-1';
 
 const CODE_EXEC_DISABLED_RE = /does not allow over RPC|rpc\.allow_code_execution\s*=\s*false/i;
 
@@ -46,11 +59,58 @@ export function decodeData(base64) {
   return Buffer.from(String(base64), 'base64').toString('utf8');
 }
 
+/**
+ * The exported function names of a vm/qfuncs answer.
+ *
+ * The node answers with a JSON array of declarations; the name field is
+ * called "FuncName" (some builds use "Name"). A non-JSON answer yields no
+ * names rather than throwing: the caller decides whether that is a failure.
+ */
+export function parseFuncNames(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(String(text ?? ''));
+  } catch {
+    return [];
+  }
+  const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.Funcs) ? parsed.Funcs : [];
+  const names = [];
+  for (const entry of list) {
+    if (typeof entry === 'string') {
+      names.push(entry);
+      continue;
+    }
+    const name = entry?.FuncName ?? entry?.Name ?? entry?.name;
+    if (typeof name === 'string' && name) names.push(name);
+  }
+  return names;
+}
+
+/** The ordered endpoint list: an explicit list, then a single URL, then the default. */
+export function resolveRpcUrls({ rpcUrls, rpcUrl } = {}) {
+  const list = [];
+  for (const candidate of rpcUrls || []) {
+    if (candidate) list.push(String(candidate));
+  }
+  if (rpcUrl) list.push(String(rpcUrl));
+  if (list.length === 0) return [...DEFAULT_RPC_URLS];
+  // de-duplicate, keep the order
+  return [...new Set(list)];
+}
+
 export class OnyxRpc {
-  constructor({ rpcUrl, chainId, timeoutMs = 20000 } = {}) {
-    if (!rpcUrl) throw new Error('rpcUrl is required');
-    this.rpcUrl = rpcUrl.replace(/\/+$/, '');
-    this.chainId = chainId || null;
+  constructor({ rpcUrl, rpcUrls, chainId, timeoutMs = 20000 } = {}) {
+    const candidates = resolveRpcUrls({ rpcUrls, rpcUrl });
+    if (!candidates.length) throw new Error('rpcUrl is required');
+    this.rpcUrls = candidates;
+    this.rpcUrl = candidates[0].replace(/\/+$/, '');
+    // The tooling only ever targets the Onyx testnet: a different chain id is
+    // a configuration error, not something to discover at query time.
+    const resolvedChain = chainId || DEFAULT_CHAIN_ID;
+    if (resolvedChain !== DEFAULT_CHAIN_ID) {
+      throw new Error(`unsupported chain id "${resolvedChain}": only ${DEFAULT_CHAIN_ID} is supported`);
+    }
+    this.chainId = resolvedChain;
     this.timeoutMs = timeoutMs;
     this.id = 0;
   }
@@ -265,6 +325,19 @@ export class OnyxRpc {
     return text;
   }
 
+  /**
+   * vm/qfuncs: the exported functions of a deployed package.
+   *
+   * The answer is a JSON array of function declarations. The parsed names are
+   * returned so callers can assert that the public surface is present; the raw
+   * text is kept for the report.
+   */
+  async qfuncs(pkgPath, file = '') {
+    const target = file ? `${pkgPath}/${file}` : pkgPath;
+    const { text, raw } = await this.abciQuery('vm/qfuncs', target);
+    return { text, names: parseFuncNames(text), raw };
+  }
+
   /** vm/qeval: evaluate an expression in a deployed package. */
   async qeval(pkgPath, expression) {
     const { text } = await this.abciQuery('vm/qeval', `${pkgPath}.${expression}`);
@@ -276,4 +349,92 @@ export class OnyxRpc {
     const { text } = await this.abciQuery('vm/qrender', `${pkgPath}:${renderPath}`);
     return text;
   }
+
+  /**
+   * bank/balances/<addr>: the spendable balance of an account, in ugnot.
+   *
+   * The node answers with the amino JSON of the coin list. Only the ugnot
+   * denom is counted; every other denom is ignored because it cannot pay a
+   * gas fee or a storage deposit.
+   */
+  async balance(address) {
+    const { text } = await this.abciQuery(`bank/balances/${address}`);
+    const trimmed = text.trim();
+    if (!trimmed) return 0;
+    let parsed;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      throw new RpcError(RPC_QUERY_FAILED, `the balance of ${address} is not JSON: ${trimmed.slice(0, 120)}`, {
+        path: `bank/balances/${address}`,
+      });
+    }
+    const coins = Array.isArray(parsed) ? parsed : [parsed];
+    let total = 0;
+    for (const coin of coins) {
+      if (!coin || typeof coin !== 'object') continue;
+      const denom = String(coin.denom ?? coin.Denom ?? '');
+      if (denom !== 'ugnot') continue;
+      const amount = Number(coin.amount ?? coin.Amount ?? 0);
+      if (Number.isFinite(amount)) total += amount;
+    }
+    return total;
+  }
+}
+
+/**
+ * Try every endpoint in the list until one answers. Returns the working
+ * client together with the URL that answered. When every endpoint fails, the
+ * last transport error is thrown.
+ */
+export async function connectRpc({ rpcUrls, rpcUrl, chainId, timeoutMs = 20000 } = {}) {
+  const urls = resolveRpcUrls({ rpcUrls, rpcUrl });
+  let lastError = null;
+  for (const url of urls) {
+    const client = new OnyxRpc({ rpcUrl: url, chainId, timeoutMs });
+    try {
+      await client.status();
+      return client;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new RpcError(RPC_TRANSPORT_ERROR, 'no RPC endpoint answered');
+}
+
+/* ------------------------------------------------------------------ *
+ * Command line: the balance probe used by the deploy script.
+ * ------------------------------------------------------------------ */
+
+function parseCli(argv) {
+  const opts = { balance: false, address: '', rpcUrl: '' };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--balance') opts.balance = true;
+    else if (arg === '--address') opts.address = argv[i + 1] ?? '';
+    else if (arg === '--rpc-url') opts.rpcUrl = argv[i + 1] ?? '';
+    else throw new Error(`unknown argument: ${arg}`);
+  }
+  return opts;
+}
+
+const invokedDirectly = process.argv[1] && process.argv[1].endsWith('onyx-rpc.mjs');
+if (invokedDirectly) {
+  const opts = parseCli(process.argv.slice(2));
+  if (!opts.balance || !opts.address) {
+    console.error('usage: node scripts/lib/onyx-rpc.mjs --balance --address g1... [--rpc-url URL]');
+    process.exit(2);
+  }
+  const rpc = new OnyxRpc({ rpcUrl: opts.rpcUrl });
+  rpc
+    .balance(opts.address)
+    .then((amount) => {
+      process.stdout.write(`${amount}\n`);
+    })
+    .catch((err) => {
+      console.error(err && err.message ? err.message : String(err));
+      process.exit(1);
+    });
 }

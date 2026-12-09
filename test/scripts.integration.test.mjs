@@ -11,6 +11,8 @@
 //     in the manifest
 //   * the temporary keybase is removed when the script exits
 //   * the seed script sends every call in the plan and records the hashes
+//   * the packages are deployed under the resolved deployer address, in the
+//     approved order (pure, then policy, then treasury)
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,6 +28,8 @@ const scriptsDir = join(repoRoot, 'scripts');
 
 const MNEMONIC =
   'source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate oppose farm nothing bullet exhibit title speed wink action roast';
+
+const DEPLOYER = 'g1mockdeployeraddress0000000000000000000000';
 
 function startMockNode() {
   return new Promise((resolvePromise) => {
@@ -59,8 +63,9 @@ function startMockNode() {
       });
     });
     server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
       resolvePromise({
-        url: `http://127.0.0.1:${server.address().port}`,
+        url: `http://127.0.0.1:${port}`,
         close: () => new Promise((done) => server.close(done)),
       });
     });
@@ -78,13 +83,14 @@ case "$1" in
     exit 0
     ;;
   list)
-    echo "0. lintel-deployer (local) - addr: g1mockdeployeraddress0000000000000000000000 pub: gpub1mock"
+    echo "0. lintel-deployer (local) - addr: ${DEPLOYER} pub: gpub1mock"
     exit 0
     ;;
   maketx)
     # echo the mnemonic detection: real gnokey never echoes it
     echo "OK!"
     echo "GAS WANTED: 4000000"
+    echo "HEIGHT:    4242"
     echo "TX HASH:    MOCKTXHASH000000000000000000000000000000000000="
     exit 0
     ;;
@@ -121,13 +127,25 @@ async function setupGnoTree(dir) {
   await mkdir(join(gnoDir, 'p', 'deployer', 'lintel'), { recursive: true });
   await mkdir(join(gnoDir, 'r', 'deployer', 'lintel'), { recursive: true });
   await mkdir(join(gnoDir, 'r', 'deployer', 'treasury'), { recursive: true });
+  await writeFile(
+    join(gnoDir, 'p', 'deployer', 'lintel', 'gnomod.toml'),
+    'module = "gno.land/p/deployer/lintel"\ngno = "0.9"\n',
+  );
+  await writeFile(
+    join(gnoDir, 'r', 'deployer', 'lintel', 'gnomod.toml'),
+    'module = "gno.land/r/deployer/lintel"\ngno = "0.9"\n',
+  );
+  await writeFile(
+    join(gnoDir, 'r', 'deployer', 'treasury', 'gnomod.toml'),
+    'module = "gno.land/r/deployer/treasury"\ngno = "0.9"\n',
+  );
   await writeFile(join(gnoDir, 'p', 'deployer', 'lintel', 'lintel.gno'), 'package lintel\n');
   await writeFile(join(gnoDir, 'r', 'deployer', 'lintel', 'lintel.gno'), 'package lintel\n');
   await writeFile(join(gnoDir, 'r', 'deployer', 'treasury', 'treasury.gno'), 'package treasury\n');
   return gnoDir;
 }
 
-test('deploy-onyx.sh broadcasts three packages and never leaks the mnemonic', async () => {
+test('deploy-onyx.sh broadcasts three packages under the deployer address', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'lintel-deploy-'));
   const binDir = await setupFakeGnokey(dir);
   const gnoDir = await setupGnoTree(dir);
@@ -140,7 +158,10 @@ test('deploy-onyx.sh broadcasts three packages and never leaks the mnemonic', as
     env: { PATH: `${binDir}:${process.env.PATH}`, GNO_ENV_FILE: envFile, GNO_DIR: gnoDir },
   });
   assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout + result.stderr, /would deploy gno\.land\/p\/deployer\/lintel/);
+  // the dry run prints the paths the deployer address resolves to, never a
+  // literal namespace
+  assert.match(result.stdout + result.stderr, new RegExp(`gno\\.land/p/${DEPLOYER}/lintel`));
+  assert.doesNotMatch(result.stdout + result.stderr, /gno\.land\/[pr]\/deployer\//);
   assert.doesNotMatch(result.stdout + result.stderr, new RegExp(MNEMONIC.split(' ')[0]));
 
   // now the live path (mock gnokey, no network)
@@ -152,6 +173,8 @@ test('deploy-onyx.sh broadcasts three packages and never leaks the mnemonic', as
       FAKE_GNOKEY_LOG: logPath,
       GNO_RPC_URL: 'https://rpc.invalid.test:443',
       GNO_CHAIN_ID: 'onyx-1',
+      // the balance probe is skipped: the mock node does not answer it
+      LINTEL_SKIP_BALANCE_CHECK: '1',
     },
   });
   assert.equal(live.code, 0, live.stderr);
@@ -163,6 +186,16 @@ test('deploy-onyx.sh broadcasts three packages and never leaks the mnemonic', as
   // three addpkg calls (the --help probe of gnokey_supports_broadcast is not one)
   const addpkgLines = log.split('\n').filter((line) => line.includes('addpkg -pkgpath'));
   assert.equal(addpkgLines.length, 3);
+  // the approved dependency order: pure, then policy, then treasury
+  assert.match(addpkgLines[0], new RegExp(`-pkgpath gno\\.land/p/${DEPLOYER}/lintel`));
+  assert.match(addpkgLines[1], new RegExp(`-pkgpath gno\\.land/r/${DEPLOYER}/lintel`));
+  assert.match(addpkgLines[2], new RegExp(`-pkgpath gno\\.land/r/${DEPLOYER}/treasury`));
+  // no literal namespace is ever broadcast
+  assert.doesNotMatch(log, /gno\.land\/[pr]\/deployer\//);
+  // the approved gas and deposit values are used
+  assert.match(log, /-gas-fee 5000ugnot/);
+  assert.match(log, /-gas-wanted 5000000/);
+  assert.match(log, /-max-deposit 1000000ugnot/);
   // the keybase path may appear in argv (it is not a secret) but the directory
   // must be gone once the script exits
   const keybasePaths = [...log.matchAll(/--home (\S+)/g)].map((match) => match[1]);
@@ -188,14 +221,26 @@ test('seed-onyx.sh sends every planned call and records the hashes', async () =>
     seedPath,
     JSON.stringify({
       calls: [
-        { label: 'statute:a', kind: 'statute', pkgpath: 'gno.land/r/deployer/lintel', func: 'RegisterClause', args: ['a'] },
-        { label: 'statute:b', kind: 'statute', pkgpath: 'gno.land/r/deployer/lintel', func: 'RegisterClause', args: ['b'] },
-        { label: 'statute:c', kind: 'statute', pkgpath: 'gno.land/r/deployer/lintel', func: 'RegisterClause', args: ['c'] },
-        { label: 'receipt:allowed', kind: 'receipt-allowed', pkgpath: 'gno.land/r/deployer/lintel', func: 'CheckAndRecord', args: ['x'] },
-        { label: 'receipt:halted', kind: 'receipt-halted', pkgpath: 'gno.land/r/deployer/lintel', func: 'RecordRefusal', args: ['y'] },
+        { label: 'statute:a', kind: 'statute', pkgpath: '{POLICY_PKG}', func: 'RegisterClause', args: ['a'] },
+        { label: 'statute:b', kind: 'statute', pkgpath: '{POLICY_PKG}', func: 'RegisterClause', args: ['b'] },
+        { label: 'statute:c', kind: 'statute', pkgpath: '{POLICY_PKG}', func: 'RegisterClause', args: ['c'] },
+        {
+          label: 'receipt:allowed',
+          kind: 'receipt-allowed',
+          pkgpath: '{POLICY_PKG}',
+          func: 'CheckAndRecord',
+          args: ['x'],
+        },
+        {
+          label: 'receipt:halted',
+          kind: 'receipt-halted',
+          pkgpath: '{POLICY_PKG}',
+          func: 'CheckAndRecord',
+          args: ['y'],
+        },
       ],
       queries: [
-        { label: 'statutes', pkgpath: 'gno.land/r/deployer/lintel', expr: 'GetStatuteJSON()' },
+        { label: 'statutes', pkgpath: '{POLICY_PKG}', expr: 'GetStatuteJSON()' },
       ],
     }),
   );
@@ -221,13 +266,20 @@ test('seed-onyx.sh sends every planned call and records the hashes', async () =>
     assert.equal(callLines.length, 5);
     assert.ok(callLines.some((line) => line.includes('RegisterClause')));
     assert.ok(callLines.some((line) => line.includes('CheckAndRecord')));
-    assert.ok(callLines.some((line) => line.includes('RecordRefusal')));
+    // every call goes to the resolved policy realm, never a literal namespace
+    for (const line of callLines) {
+      assert.match(line, new RegExp(`-pkgpath gno\\.land/r/${DEPLOYER}/lintel`));
+    }
+    assert.doesNotMatch(log, /gno\.land\/[pr]\/deployer\//);
 
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
     assert.equal(manifest.seed.statutes.length, 3);
     assert.ok(manifest.seed.receipts.allowed.txHash);
     assert.ok(manifest.seed.receipts.halted.txHash);
-    assert.equal(manifest.deployerAddress, 'g1mockdeployeraddress0000000000000000000000');
+    assert.equal(manifest.deployerAddress, DEPLOYER);
+    assert.equal(manifest.packages.policy.pkgPath, `gno.land/r/${DEPLOYER}/lintel`);
+    assert.equal(manifest.packages.treasury.pkgPath, `gno.land/r/${DEPLOYER}/treasury`);
+    assert.equal(manifest.packages.pure.pkgPath, `gno.land/p/${DEPLOYER}/lintel`);
     assert.doesNotMatch(JSON.stringify(manifest), /source bonus chronic/);
   } finally {
     await node.close();

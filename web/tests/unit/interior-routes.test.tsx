@@ -3,12 +3,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { RedTeamArena } from '@/components/redteam-arena';
 import { IntegrateRungs, type IntegrateRung } from '@/components/integrate-rungs';
 import { VaultSimulator } from '@/components/vault-simulator';
+import { StateProvider } from '@/components/state-provider';
 import { RealmInspector } from '@/components/realm-inspector';
 
 describe('the vault simulator', () => {
   it('offers action, recipient, amount and memo fields', () => {
     const html = renderToStaticMarkup(
-      <VaultSimulator policyPackage="gno.land/r/deployer/lintel" treasuryPackage="gno.land/r/deployer/treasury" />,
+      <StateProvider>
+        <VaultSimulator policyPackage="gno.land/r/deployer/lintel" treasuryPackage="gno.land/r/deployer/treasury" />
+      </StateProvider>,
     );
     expect(html).toContain('name="action"');
     expect(html).toContain('name="recipient"');
@@ -18,7 +21,9 @@ describe('the vault simulator', () => {
 
   it('keeps the execute control disabled until a dry-run verdict is Allowed', () => {
     const html = renderToStaticMarkup(
-      <VaultSimulator policyPackage="gno.land/r/deployer/lintel" treasuryPackage="gno.land/r/deployer/treasury" />,
+      <StateProvider>
+        <VaultSimulator policyPackage="gno.land/r/deployer/lintel" treasuryPackage="gno.land/r/deployer/treasury" />
+      </StateProvider>,
     );
     // No verdict yet: no execute control is rendered at all.
     expect(html).not.toContain('vault-execute');

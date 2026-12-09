@@ -2,292 +2,212 @@ package lintel
 
 import "testing"
 
-func TestClauseKindRoundTrip(t *testing.T) {
-	names := ClauseKindNames()
-	if len(names) != 7 {
-		t.Fatalf("expected 7 clause kinds, got %d", len(names))
+const (
+	testAddrA address = "g1testrecipient"
+	testAddrB address = "g1otherrecipient"
+)
+
+func TestPublicContractEvaluateAll(t *testing.T) {
+	clauses := []ClauseSpec{{
+		ID:              "amount",
+		Title:           "Per-call amount",
+		Kind:            ClauseKindAmountLimit,
+		MaxAmount:       100,
+		WindowBlocks:    10,
+		WindowCap:       500,
+		MinReserveBps:   1000,
+		AllowedRecipients: []address{testAddrA},
+		BlockedFuncs:    []string{"Rebalance"},
+		RequireDirect:   true,
+		Active:          true,
+	}}
+	ctx := ActionContext{
+		RealmPath:         "gno.land/r/demo/vault",
+		FuncName:          "Payout",
+		Caller:            testAddrA,
+		OriginCaller:      testAddrA,
+		IsDirectUserCall:  true,
+		CoinsSent:         10,
+		Recipient:         testAddrA,
+		Amount:            50,
+		Args:              []string{"arg"},
+		BlockHeight:       42,
+		VaultBalanceBefore: 1000,
 	}
-	for _, name := range names {
-		kind, ok := ParseClauseKind(name)
-		if !ok {
-			t.Fatalf("could not parse %q", name)
-		}
-		if kind.String() != name {
-			t.Fatalf("round trip failed: %q -> %q", name, kind.String())
-		}
+	verdict := EvaluateAll(clauses, 25, ctx)
+	if !verdict.Allowed {
+		t.Fatalf("expected allowed verdict, got %+v", verdict)
 	}
-	if _, ok := ParseClauseKind("Nope"); ok {
-		t.Fatal("unknown clause kind parsed")
+	if verdict.ClauseID != "" || verdict.Code != "" {
+		t.Fatalf("allowed verdict must not name a refusing clause: %+v", verdict)
+	}
+	if verdict.RemainingBudget != 0 {
+		t.Fatalf("remaining budget %d != 0", verdict.RemainingBudget)
 	}
 }
 
-func TestClauseKindCodes(t *testing.T) {
-	cases := map[ClauseKind]string{
-		ClauseMaxSingleOutflow:  CodeMaxSingleOutflowExceeded,
-		ClauseRecipientAllowlist: CodeUnlistedRecipient,
-		ClauseRealmHopAllowlist:  CodeUnauthorizedRealmHop,
-		ClauseWindowCap:          CodeWindowCapExceeded,
-		ClauseReserveFloor:       CodeReserveFloorBreach,
-		ClauseFunctionBlocklist:  CodeBlockedFunction,
-		ClauseCircuitBreaker:     CodeCircuitBreakerTripped,
-	}
-	for kind, want := range cases {
-		if got := kind.Code(); got != want {
-			t.Fatalf("kind %v: code %q != %q", kind, got, want)
-		}
+func TestEvaluateAllSkipsInactiveClauses(t *testing.T) {
+	verdict := EvaluateAll([]ClauseSpec{{
+		ID: "inactive", Kind: ClauseKindAmountLimit, MaxAmount: 1, Active: false,
+	}}, 0, ActionContext{Amount: 100})
+	if !verdict.Allowed {
+		t.Fatalf("inactive clause refused: %+v", verdict)
 	}
 }
 
-func TestParseAmount(t *testing.T) {
-	if amount, ok := ParseAmount("100000ugnot"); !ok || amount != 100000 {
-		t.Fatalf("bad parse: %d %v", amount, ok)
+func TestRecipientAllowlist(t *testing.T) {
+	clause := ClauseSpec{ID: "allow", Kind: ClauseKindRecipientAllowlist, AllowedRecipients: []address{testAddrA}, Active: true}
+	allowed := EvaluateAll([]ClauseSpec{clause}, 0, ActionContext{Recipient: testAddrA})
+	if !allowed.Allowed {
+		t.Fatalf("listed recipient refused: %+v", allowed)
 	}
-	if amount, ok := ParseAmount("42"); !ok || amount != 42 {
-		t.Fatalf("bad parse: %d %v", amount, ok)
-	}
-	if _, ok := ParseAmount("0"); ok {
-		t.Fatal("zero amount accepted")
-	}
-	if _, ok := ParseAmount("-5"); ok {
-		t.Fatal("negative amount accepted")
-	}
-	if _, ok := ParseAmount("abc"); ok {
-		t.Fatal("non numeric amount accepted")
-	}
-	if _, ok := ParseAmount(""); ok {
-		t.Fatal("empty amount accepted")
+	denied := EvaluateAll([]ClauseSpec{clause}, 0, ActionContext{Recipient: testAddrB})
+	if denied.Allowed || denied.ClauseID != "allow" || denied.Code != CodeUnlistedRecipient {
+		t.Fatalf("unlisted recipient not refused with stable code: %+v", denied)
 	}
 }
 
-func TestFormatAmount(t *testing.T) {
-	if got := FormatAmount(100000); got != "100000ugnot" {
-		t.Fatalf("bad format: %q", got)
+func TestOriginLock(t *testing.T) {
+	clause := ClauseSpec{ID: "origin", Kind: ClauseKindOriginLock, Active: true}
+	allowed := EvaluateAll([]ClauseSpec{clause}, 0, ActionContext{Caller: testAddrA, OriginCaller: testAddrA})
+	if !allowed.Allowed {
+		t.Fatalf("matching origin refused: %+v", allowed)
+	}
+	denied := EvaluateAll([]ClauseSpec{clause}, 0, ActionContext{Caller: testAddrA, OriginCaller: testAddrB})
+	if denied.Allowed || denied.ClauseID != "origin" || denied.Code != CodeUnauthorizedRealmHop {
+		t.Fatalf("intermediary origin not refused with stable code: %+v", denied)
 	}
 }
 
-func TestParseTargets(t *testing.T) {
-	targets := ParseTargets([]string{"a,b", "c"})
-	if len(targets) != 3 || targets[0] != "a" || targets[1] != "b" || targets[2] != "c" {
-		t.Fatalf("bad targets: %v", targets)
+func TestFunctionLock(t *testing.T) {
+	clause := ClauseSpec{ID: "func", Kind: ClauseKindFunctionLock, BlockedFuncs: []string{"Rebalance", "Swap"}, Active: true}
+	allowed := EvaluateAll([]ClauseSpec{clause}, 0, ActionContext{FuncName: "Payout"})
+	if !allowed.Allowed {
+		t.Fatalf("unblocked function refused: %+v", allowed)
+	}
+	denied := EvaluateAll([]ClauseSpec{clause}, 0, ActionContext{FuncName: "Swap"})
+	if denied.Allowed || denied.ClauseID != "func" || denied.Code != CodeBlockedFunction {
+		t.Fatalf("blocked function not refused with stable code: %+v", denied)
 	}
 }
 
-func TestBuildClauseSpec(t *testing.T) {
-	spec, ok := BuildClauseSpec("cap", ClauseMaxSingleOutflow, []string{"1000000ugnot"})
-	if !ok || spec.Amount != 1000000 || !spec.Enabled {
-		t.Fatalf("bad spec: %v %v", spec, ok)
+func TestWindowCap(t *testing.T) {
+	clause := ClauseSpec{ID: "window", Kind: ClauseKindWindowCap, WindowCap: 100, Active: true}
+	allowed := EvaluateAll([]ClauseSpec{clause}, 20, ActionContext{Amount: 30})
+	if !allowed.Allowed {
+		t.Fatalf("window with room refused: %+v", allowed)
 	}
-	if _, ok := BuildClauseSpec("cap", ClauseMaxSingleOutflow, []string{}); ok {
-		t.Fatal("missing amount accepted")
+	if allowed.RemainingBudget != 50 {
+		t.Fatalf("remaining budget %d != 50", allowed.RemainingBudget)
 	}
-	spec, ok = BuildClauseSpec("window", ClauseWindowCap, []string{"3", "60"})
-	if !ok || spec.Count != 3 || spec.Window != 60 {
-		t.Fatalf("bad window spec: %v %v", spec, ok)
+	denied := EvaluateAll([]ClauseSpec{clause}, 80, ActionContext{Amount: 30})
+	if denied.Allowed || denied.ClauseID != "window" || denied.Code != CodeWindowCapExceeded {
+		t.Fatalf("window cap not enforced: %+v", denied)
 	}
-	if _, ok := BuildClauseSpec("window", ClauseWindowCap, []string{"3"}); ok {
-		t.Fatal("partial window spec accepted")
-	}
-	spec, ok = BuildClauseSpec("list", ClauseRecipientAllowlist, []string{"g1abc,g1def"})
-	if !ok || len(spec.Targets) != 2 {
-		t.Fatalf("bad list spec: %v %v", spec, ok)
-	}
-	if _, ok := BuildClauseSpec("x", ClauseKind(99), []string{}); ok {
-		t.Fatal("unknown kind accepted")
+	if denied.RemainingBudget != 0 {
+		t.Fatalf("denied remaining budget %d != 0", denied.RemainingBudget)
 	}
 }
 
-func TestEvaluateAllMaxSingleOutflow(t *testing.T) {
-	spec, _ := BuildClauseSpec("cap", ClauseMaxSingleOutflow, []string{"1000ugnot"})
-	verdicts := EvaluateAll([]ClauseSpec{spec}, ActionContext{Amount: 1000})
-	if len(verdicts) != 1 || !verdicts[0].Allowed {
-		t.Fatalf("expected allow, got %v", verdicts)
+func TestReserveFloor(t *testing.T) {
+	clause := ClauseSpec{ID: "reserve", Kind: ClauseKindReserveFloor, MinReserveBps: 2000, Active: true}
+	allowed := EvaluateAll([]ClauseSpec{clause}, 0, ActionContext{Amount: 800, VaultBalanceBefore: 1000})
+	if !allowed.Allowed {
+		t.Fatalf("reserve floor with room refused: %+v", allowed)
 	}
-	verdicts = EvaluateAll([]ClauseSpec{spec}, ActionContext{Amount: 1001})
-	if len(verdicts) != 1 || verdicts[0].Allowed {
-		t.Fatalf("expected halt, got %v", verdicts)
-	}
-	if verdicts[0].Code != CodeMaxSingleOutflowExceeded {
-		t.Fatalf("bad code: %q", verdicts[0].Code)
+	denied := EvaluateAll([]ClauseSpec{clause}, 0, ActionContext{Amount: 801, VaultBalanceBefore: 1000})
+	if denied.Allowed || denied.ClauseID != "reserve" || denied.Code != CodeReserveFloorBreach {
+		t.Fatalf("reserve floor not enforced: %+v", denied)
 	}
 }
 
-func TestEvaluateAllRecipientAllowlist(t *testing.T) {
-	spec, _ := BuildClauseSpec("list", ClauseRecipientAllowlist, []string{"g1ok"})
-	verdicts := EvaluateAll([]ClauseSpec{spec}, ActionContext{Recipient: "g1ok"})
-	if !verdicts[0].Allowed {
-		t.Fatalf("expected allow, got %v", verdicts[0])
+func TestDirectUserRequirement(t *testing.T) {
+	clause := ClauseSpec{ID: "direct", Kind: ClauseKindDirectUser, RequireDirect: true, Active: true}
+	allowed := EvaluateAll([]ClauseSpec{clause}, 0, ActionContext{IsDirectUserCall: true})
+	if !allowed.Allowed {
+		t.Fatalf("direct user call refused: %+v", allowed)
 	}
-	verdicts = EvaluateAll([]ClauseSpec{spec}, ActionContext{Recipient: "g1bad"})
-	if verdicts[0].Allowed || verdicts[0].Code != CodeUnlistedRecipient {
-		t.Fatalf("expected unlisted recipient, got %v", verdicts[0])
-	}
-}
-
-func TestEvaluateAllRealmHop(t *testing.T) {
-	spec, _ := BuildClauseSpec("hops", ClauseRealmHopAllowlist, []string{"gno.land/r/allowed"})
-	verdicts := EvaluateAll([]ClauseSpec{spec}, ActionContext{CallerRealm: "gno.land/r/allowed"})
-	if !verdicts[0].Allowed {
-		t.Fatalf("expected allow, got %v", verdicts[0])
-	}
-	verdicts = EvaluateAll([]ClauseSpec{spec}, ActionContext{CallerRealm: "gno.land/r/other"})
-	if verdicts[0].Allowed || verditsCode(verdicts[0]) != CodeUnauthorizedRealmHop {
-		t.Fatalf("expected unauthorized hop, got %v", verdicts[0])
+	denied := EvaluateAll([]ClauseSpec{clause}, 0, ActionContext{IsDirectUserCall: false})
+	if denied.Allowed || denied.ClauseID != "direct" || denied.Code != CodeDirectUserRequired {
+		t.Fatalf("non-direct call not refused with stable code: %+v", denied)
 	}
 }
 
-// verditsCode is a tiny helper kept separate so the assertion above stays
-// readable.
-func verditsCode(v Verdict) string { return v.Code }
-
-func TestEvaluateAllWindowCap(t *testing.T) {
-	spec, _ := BuildClauseSpec("window", ClauseWindowCap, []string{"2", "60"})
-	ctx := ActionContext{Now: 1000, WindowLog: []int64{990, 995}}
-	verdicts := EvaluateAll([]ClauseSpec{spec}, ctx)
-	if verdicts[0].Allowed || verditsCode(verdicts[0]) != CodeWindowCapExceeded {
-		t.Fatalf("expected window cap, got %v", verdicts[0])
+func TestRemainingBudgetUsesMostRestrictiveWindow(t *testing.T) {
+	clauses := []ClauseSpec{
+		{ID: "wide", Kind: ClauseKindWindowCap, WindowCap: 100, Active: true},
+		{ID: "narrow", Kind: ClauseKindWindowCap, WindowCap: 40, Active: true},
 	}
-	ctx = ActionContext{Now: 1000, WindowLog: []int64{990}}
-	verdicts = EvaluateAll([]ClauseSpec{spec}, ctx)
-	if !verdicts[0].Allowed {
-		t.Fatalf("expected allow, got %v", verdicts[0])
+	verdict := EvaluateAll(clauses, 10, ActionContext{Amount: 5})
+	if !verdict.Allowed || verdict.RemainingBudget != 25 {
+		t.Fatalf("unexpected remaining budget: %+v", verdict)
 	}
 }
 
-func TestEvaluateAllReserveFloor(t *testing.T) {
-	spec, _ := BuildClauseSpec("floor", ClauseReserveFloor, []string{"500ugnot"})
-	verdicts := EvaluateAll([]ClauseSpec{spec}, ActionContext{Balance: 1000, Amount: 500})
-	if !verdicts[0].Allowed {
-		t.Fatalf("expected allow, got %v", verdicts[0])
+func TestDeterministicFirstRefusalWins(t *testing.T) {
+	clauses := []ClauseSpec{
+		{ID: "first", Kind: ClauseKindFunctionLock, BlockedFuncs: []string{"Payout"}, Active: true},
+		{ID: "second", Kind: ClauseKindAmountLimit, MaxAmount: 1, Active: true},
 	}
-	verdicts = EvaluateAll([]ClauseSpec{spec}, ActionContext{Balance: 1000, Amount: 501})
-	if verdicts[0].Allowed || verditsCode(verdicts[0]) != CodeReserveFloorBreach {
-		t.Fatalf("expected reserve floor breach, got %v", verdicts[0])
+	ctx := ActionContext{FuncName: "Payout", Amount: 100}
+	first := EvaluateAll(clauses, 0, ctx)
+	second := EvaluateAll(clauses, 0, ctx)
+	if first.ClauseID != "first" || second.ClauseID != "first" {
+		t.Fatalf("first refusal is not deterministic: %+v / %+v", first, second)
 	}
-}
-
-func TestEvaluateAllFunctionBlocklist(t *testing.T) {
-	spec, _ := BuildClauseSpec("blocked", ClauseFunctionBlocklist, []string{"AgentPayout"})
-	verdicts := EvaluateAll([]ClauseSpec{spec}, ActionContext{Action: "AgentPayout"})
-	if verdicts[0].Allowed || verditsCode(verdicts[0]) != CodeBlockedFunction {
-		t.Fatalf("expected blocked function, got %v", verdicts[0])
-	}
-	verdicts = EvaluateAll([]ClauseSpec{spec}, ActionContext{Action: "AgentRebalance"})
-	if !verdicts[0].Allowed {
-		t.Fatalf("expected allow, got %v", verdicts[0])
-	}
-}
-
-func TestEvaluateAllCircuitBreaker(t *testing.T) {
-	spec, _ := BuildClauseSpec("breaker", ClauseCircuitBreaker, nil)
-	verdicts := EvaluateAll([]ClauseSpec{spec}, ActionContext{BreakerTripped: true})
-	if verdicts[0].Allowed || verditsCode(verdicts[0]) != CodeCircuitBreakerTripped {
-		t.Fatalf("expected tripped breaker, got %v", verdicts[0])
-	}
-	verdicts = EvaluateAll([]ClauseSpec{spec}, ActionContext{BreakerTripped: false})
-	if !verdicts[0].Allowed {
-		t.Fatalf("expected allow, got %v", verdicts[0])
-	}
-}
-
-func TestEvaluateAllSkipsDisabled(t *testing.T) {
-	spec, _ := BuildClauseSpec("cap", ClauseMaxSingleOutflow, []string{"1ugnot"})
-	spec.Enabled = false
-	verdicts := EvaluateAll([]ClauseSpec{spec}, ActionContext{Amount: 1000})
-	if len(verdicts) != 0 {
-		t.Fatalf("disabled clause produced a verdict: %v", verdicts)
-	}
-}
-
-func TestEvaluateAllIsDeterministic(t *testing.T) {
-	specs := []ClauseSpec{
-		{ID: "a", Kind: ClauseMaxSingleOutflow, Enabled: true, Amount: 100},
-		{ID: "b", Kind: ClauseRecipientAllowlist, Enabled: true, Targets: []string{"g1ok"}},
-		{ID: "c", Kind: ClauseWindowCap, Enabled: true, Count: 1, Window: 60},
-	}
-	ctx := ActionContext{Amount: 50, Recipient: "g1ok", Now: 10, WindowLog: []int64{9}}
-	first := EvaluateAll(specs, ctx)
-	second := EvaluateAll(specs, ctx)
-	if len(first) != 3 || len(second) != 3 {
-		t.Fatalf("expected 3 verdicts, got %d and %d", len(first), len(second))
-	}
-	for i := range first {
-		if FormatAuditRow(first[i]) != FormatAuditRow(second[i]) {
-			t.Fatalf("verdict %d is not deterministic", i)
-		}
+	if first.Code != CodeBlockedFunction || second.Code != CodeBlockedFunction {
+		t.Fatalf("unstable refusal code: %+v / %+v", first, second)
 	}
 }
 
 func TestAssertPanicsWithCanonicalMessage(t *testing.T) {
-	spec, _ := BuildClauseSpec("cap", ClauseMaxSingleOutflow, []string{"10ugnot"})
-	verdicts := EvaluateAll([]ClauseSpec{spec}, ActionContext{Amount: 100})
-	message, ok := capturePanic(func() { Assert(verdicts) })
+	clauses := []ClauseSpec{{ID: "amount", Kind: ClauseKindAmountLimit, MaxAmount: 10, Active: true}}
+	message, ok := capturePanic(func() { Assert(clauses, 0, ActionContext{Amount: 11}) })
 	if !ok {
-		t.Fatal("expected a panic")
+		t.Fatal("expected Assert to panic")
 	}
-	prefix := HaltPrefix + "cap:" + CodeMaxSingleOutflowExceeded + ":"
-	if !hasPrefix(message, prefix) {
-		t.Fatalf("unexpected message: %q", message)
+	if message != HaltPrefix+"amount:"+CodeMaxSingleOutflowExceeded+":amount 11 exceeds maximum 10" {
+		t.Fatalf("unexpected halt message %q", message)
 	}
 }
 
 func TestAssertPassesOnAllowed(t *testing.T) {
-	spec, _ := BuildClauseSpec("cap", ClauseMaxSingleOutflow, []string{"1000ugnot"})
-	verdicts := EvaluateAll([]ClauseSpec{spec}, ActionContext{Amount: 10})
-	if _, ok := capturePanic(func() { Assert(verdicts) }); ok {
-		t.Fatal("unexpected panic")
+	clauses := []ClauseSpec{{ID: "amount", Kind: ClauseKindAmountLimit, MaxAmount: 10, Active: true}}
+	if _, ok := capturePanic(func() { Assert(clauses, 0, ActionContext{Amount: 10}) }); ok {
+		t.Fatal("Assert panicked for allowed action")
 	}
 }
 
-func TestFirstRefusal(t *testing.T) {
-	verdicts := []Verdict{
-		{Clause: "a", Allowed: true},
-		{Clause: "b", Allowed: false, Code: CodeBlockedFunction},
-		{Clause: "c", Allowed: false, Code: CodeUnlistedRecipient},
+func TestFormatAuditRowIsDeterministic(t *testing.T) {
+	v := Verdict{Allowed: false, ClauseID: "amount", Code: CodeMaxSingleOutflowExceeded, Reason: "too large", RemainingBudget: 7}
+	ctx := ActionContext{RealmPath: "gno.land/r/demo/vault", FuncName: "Payout", Caller: testAddrA, OriginCaller: testAddrA, Recipient: testAddrB, Amount: 11, BlockHeight: 9}
+	first := FormatAuditRow(v, ctx)
+	second := FormatAuditRow(v, ctx)
+	if first != second {
+		t.Fatalf("audit row is not deterministic: %q != %q", first, second)
 	}
-	refusal, ok := FirstRefusal(verdicts)
-	if !ok || refusal.Clause != "b" {
-		t.Fatalf("bad first refusal: %v %v", refusal, ok)
-	}
-}
-
-func TestFormatAuditRow(t *testing.T) {
-	row := FormatAuditRow(Verdict{
-		Clause:  "cap",
-		Kind:    ClauseMaxSingleOutflow,
-		Allowed: false,
-		Code:    CodeMaxSingleOutflowExceeded,
-		Reason:  "too big",
-	})
-	want := "clause=cap|kind=MaxSingleOutflow|result=HALTED|code=MAX_SINGLE_OUTFLOW_EXCEEDED|reason=too big"
-	if row != want {
-		t.Fatalf("row %q != %q", row, want)
-	}
-	row = FormatAuditRow(Verdict{Clause: "cap", Kind: ClauseMaxSingleOutflow, Allowed: true})
-	want = "clause=cap|kind=MaxSingleOutflow|result=ALLOWED|code=|reason="
-	if row != want {
-		t.Fatalf("row %q != %q", row, want)
+	for _, field := range []string{"clause=amount", "result=HALTED", "code=MAX_SINGLE_OUTFLOW_EXCEEDED", "realm=gno.land/r/demo/vault", "func=Payout", "remaining=7"} {
+		if !containsSubstring(first, field) {
+			t.Fatalf("audit row %q missing %q", first, field)
+		}
 	}
 }
 
-func TestHaltMessage(t *testing.T) {
-	msg := HaltMessage("c", CodeUnlistedRecipient, "why")
-	if msg != "LINTEL_HALT:c:UNLISTED_RECIPIENT:why" {
-		t.Fatalf("bad message %q", msg)
-	}
-}
-
-// capturePanic runs fn and returns the panic message, if any.
 func capturePanic(fn func()) (msg string, ok bool) {
 	defer func() {
-		if r := recover(); r != nil {
-			msg, ok = r.(string), true
+		if recovered := recover(); recovered != nil {
+			msg, ok = recovered.(string), true
 		}
 	}()
 	fn()
 	return "", false
 }
 
-// hasPrefix reports whether the text starts with the prefix.
-func hasPrefix(text string, prefix string) bool {
-	return len(text) >= len(prefix) && text[:len(prefix)] == prefix
+func containsSubstring(text string, part string) bool {
+	for i := 0; i+len(part) <= len(text); i++ {
+		if text[i:i+len(part)] == part {
+			return true
+		}
+	}
+	return false
 }

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { External } from '@/components/icons';
 import { StatuteSheet } from '@/components/statute-sheet';
 import { loadDeploymentPlan } from '@/lib/deployment';
 import { OnyxRpc } from '@/lib/gno/client';
@@ -32,7 +33,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const decoded = decodeStatutePermalink(statute);
   const legacy = decoded.ok ? null : findStatute(statute);
   const title = decoded.ok ? decoded.payload.id : legacy?.name;
-  return { title: title ? `${title} — Living Statute Sheet` : 'Statute — malformed permalink' };
+  return { title: title ? `${title}: Living Statute Sheet` : 'Statute: malformed permalink' };
 }
 
 export default async function StatutePage({ params }: PageProps) {
@@ -136,7 +137,7 @@ export default async function StatutePage({ params }: PageProps) {
           meta={[
             { label: 'Rule', value: payload.rule },
             { label: 'Predicate', value: payload.predicate },
-            { label: 'Params', value: payload.params.join(', ') || '—' },
+            { label: 'Params', value: payload.params.join(', ') || 'not available' },
             { label: 'SHA-256', value: sha },
           ]}
         />
@@ -167,7 +168,7 @@ export default async function StatutePage({ params }: PageProps) {
               <h3 className="font-display mt-2 text-[19px] tracking-[-0.03em]">{other.name}</h3>
               <p className="mt-2 text-[14px] leading-relaxed text-[var(--color-ink2)]">{other.summary}</p>
               <Link href={statutePath(other)} className="text-link mt-4 inline-block">
-                Read the sheet <span aria-hidden="true">↗</span>
+                Read the sheet <External className="inline-block h-3.5 w-3.5 align-[-0.1em]" />
               </Link>
             </li>
           ))}

@@ -1,0 +1,25 @@
+{
+  "schema": "lintel.verification.v1",
+  "overall": "BLOCKED",
+  "verifiedAt": "2026-12-09T19:02:27.767Z",
+  "chainId": "onyx-1",
+  "rpcUrl": "http://127.0.0.1:44527",
+  "rpcUrls": [
+    "https://rpc.onyx.testnets.gno.land:443",
+    "https://gno-onyx-rpc.bonynode.online"
+  ],
+  "deployerAddress": "g1mockdeployeraddress0000000000000000000000",
+  "packages": {
+    "pure": "gno.land/p/g1mockdeployeraddress0000000000000000000000/lintel",
+    "policy": "gno.land/r/g1mockdeployeraddress0000000000000000000000/lintel",
+    "treasury": "gno.land/r/g1mockdeployeraddress0000000000000000000000/treasury"
+  },
+  "checks": [
+    {
+      "name": "statutes",
+      "status": "BLOCKED",
+      "code": "RPC_CODE_EXEC_DISABLED",
+      "detail": "query \"vm/qeval\" runs code, which this node does not allow over RPC (rpc.allow_code_execution = false)"
+    }
+  ]
+}

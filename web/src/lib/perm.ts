@@ -1,5 +1,5 @@
 /**
- * Statute permalink codec — version 1.
+ * Statute permalink codec, version 1.
  *
  * A statute permalink is the base64url encoding of a canonical JSON
  * document. The document is deliberately explicit: everything the sheet

@@ -8,6 +8,7 @@ import { useLintel } from './state-provider';
 import { predicateSource, ruleText } from './clause-predicate';
 import { STATUTES, type StatuteSummary } from '@/lib/site';
 import type { CrossingReceipt, StatuteClause } from '@/lib/gno/queries';
+import { ArrowRight, ChevronDown, External, Ledger, Refresh, Statutes } from './icons';
 
 /**
  * The published catalog of statute sheets, with a preview dialog. The live
@@ -21,7 +22,10 @@ export function StatuteExplorer({ label = 'Statutes' }: { label?: string }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="font-display text-[22px] tracking-[-0.03em]">{label}</h2>
+        <h2 className="flex items-center gap-2 font-display text-[22px] tracking-[-0.03em]">
+          <Statutes className="h-5 w-5" />
+          {label}
+        </h2>
         <button
           type="button"
           className="btn btn-ghost min-h-[40px] px-4"
@@ -43,7 +47,7 @@ export function StatuteExplorer({ label = 'Statutes' }: { label?: string }) {
             <p className="ledger-mono mt-4 text-[var(--color-ink2)]">{statute.param}</p>
             <div className="mt-5 flex items-center gap-4">
               <Link href={`/s/${statute.slug}`} className="text-link">
-                Read the sheet <span aria-hidden="true">↗</span>
+                Read the sheet <External className="inline-block h-3.5 w-3.5 align-[-0.1em]" />
               </Link>
               <button
                 type="button"
@@ -84,6 +88,7 @@ export function StatuteExplorer({ label = 'Statutes' }: { label?: string }) {
             <p className="ledger-mono text-[var(--color-ink2)]">Halt code: {active.haltCode}</p>
             <Link href={`/s/${active.slug}`} className="btn w-full">
               Open the living sheet
+              <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
         ) : null}
@@ -132,7 +137,8 @@ export function LivingStatuteLedger({
       <div className="sheet-head">
         <div>
           <p className="eyebrow">The statute</p>
-          <h2 className="mt-3 font-display text-[clamp(26px,3.4vw,40px)] leading-tight tracking-[-0.03em]">
+          <h2 className="mt-3 flex items-center gap-3 font-display text-[clamp(26px,3.4vw,40px)] leading-tight tracking-[-0.03em]">
+            <Ledger className="h-7 w-7" />
             Living Statute Ledger
           </h2>
           <p className="sheet-sub">
@@ -158,6 +164,7 @@ export function LivingStatuteLedger({
               : `The statute could not be read: ${error}`}
           </p>
           <button type="button" className="btn btn-ghost mt-4 min-h-[38px] px-4" onClick={onRetry}>
+            <Refresh className="h-4 w-4" />
             Retry
           </button>
         </div>
@@ -183,7 +190,12 @@ export function LivingStatuteLedger({
                     aria-expanded={open}
                     onClick={() => setOpenClauseId(open ? null : key)}
                   >
-                    <span className="font-display text-[19px] tracking-[-0.02em]">{clause.kind}</span>
+                    <span className="flex items-center gap-2 font-display text-[19px] tracking-[-0.02em]">
+                      <ChevronDown
+                        className={`h-4 w-4 transition-transform duration-[var(--motion-120)] ${open ? 'rotate-180' : ''}`}
+                      />
+                      {clause.kind}
+                    </span>
                     <span className={clause.enabled ? 'stamp stamp-allowed' : 'stamp stamp-muted'}>
                       {clause.enabled ? 'Armed' : 'Dormant'}
                     </span>

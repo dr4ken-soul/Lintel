@@ -1,9 +1,10 @@
-/**
- * Application state for the Lintel web app.
+/** Application state for the Lintel web app.
  *
  * The reducer is pure so it can be unit tested without React. The provider in
  * `state-provider.tsx` wires it to React and to the routes.
  */
+
+import type { ReceiptAction } from '../wallet/receipt';
 
 export type NetworkState = 'unknown' | 'live' | 'offline';
 
@@ -29,11 +30,38 @@ export interface DialogState {
   description: string;
 }
 
+export type ReceiptTab = 'adena' | 'gnokey' | 'gnomcp';
+export type ReceiptStatus =
+  | 'idle'
+  | 'connecting'
+  | 'connected'
+  | 'switching'
+  | 'ready'
+  | 'confirming'
+  | 'broadcasting'
+  | 'polling'
+  | 'confirmed'
+  | 'halted'
+  | 'error';
+
+export interface ReceiptState {
+  open: boolean;
+  action: ReceiptAction | null;
+  tab: ReceiptTab;
+  status: ReceiptStatus;
+  address: string;
+  hash: string;
+  height: number;
+  error: string;
+  haltReason: string;
+}
+
 export interface LintelState {
   selectedStatuteId: string;
   network: NetworkStatus;
   wallet: WalletStatus;
   dialog: DialogState;
+  receipt: ReceiptState;
   lastReceiptId: string;
 }
 
@@ -48,6 +76,17 @@ export const initialState: LintelState = {
   },
   wallet: { connected: false, address: '', error: '' },
   dialog: { open: false, title: '', description: '' },
+  receipt: {
+    open: false,
+    action: null,
+    tab: 'adena',
+    status: 'idle',
+    address: '',
+    hash: '',
+    height: 0,
+    error: '',
+    haltReason: '',
+  },
   lastReceiptId: '',
 };
 
@@ -65,6 +104,13 @@ export type LintelAction =
   | { type: 'wallet/status'; payload: WalletStatus }
   | { type: 'dialog/open'; payload: { title: string; description?: string } }
   | { type: 'dialog/close' }
+  | { type: 'receipt/open'; payload: { action: ReceiptAction; tab?: ReceiptTab } }
+  | { type: 'receipt/tab'; payload: ReceiptTab }
+  | {
+      type: 'receipt/status';
+      payload: Partial<Omit<ReceiptState, 'open' | 'action'>>;
+    }
+  | { type: 'receipt/close' }
   | { type: 'receipt/select'; payload: string };
 
 export function stateReducer(state: LintelState, action: LintelAction): LintelState {
@@ -98,6 +144,27 @@ export function stateReducer(state: LintelState, action: LintelAction): LintelSt
       };
     case 'dialog/close':
       return { ...state, dialog: { open: false, title: '', description: '' } };
+    case 'receipt/open':
+      return {
+        ...state,
+        receipt: {
+          open: true,
+          action: action.payload.action,
+          tab: action.payload.tab ?? 'adena',
+          status: 'idle',
+          address: state.wallet.address,
+          hash: '',
+          height: 0,
+          error: '',
+          haltReason: '',
+        },
+      };
+    case 'receipt/tab':
+      return { ...state, receipt: { ...state.receipt, tab: action.payload } };
+    case 'receipt/status':
+      return { ...state, receipt: { ...state.receipt, ...action.payload } };
+    case 'receipt/close':
+      return { ...state, receipt: { ...initialState.receipt, tab: state.receipt.tab } };
     case 'receipt/select':
       return { ...state, lastReceiptId: action.payload };
     default:

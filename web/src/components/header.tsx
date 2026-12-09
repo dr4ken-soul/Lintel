@@ -2,12 +2,13 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { NAV_ITEMS } from '@/lib/site';
 import { NetworkBadge } from './network-badge';
+import { ArrowRight } from './icons';
 
 /**
  * Global header.
  *
  * Desktop: h-14 with the full primary nav.
- * Mobile: h-12, logo plus live status only — the four-tab bottom bar
+ * Mobile: h-12, logo plus live status only. The four-tab bottom bar
  * carries navigation, so there is no hamburger anywhere in the product.
  */
 export function Header() {
@@ -17,7 +18,7 @@ export function Header() {
         <Link
           href="/"
           className="flex items-center gap-3"
-          aria-label="Lintel — home"
+          aria-label="Lintel, home"
         >
           <Image
             src="/lintel-logo-mark.png"
@@ -46,6 +47,7 @@ export function Header() {
           <NetworkBadge />
           <Link href="/integrate" className="btn hidden min-h-[36px] px-4 md:inline-flex">
             Start building
+            <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
       </div>

@@ -2,8 +2,8 @@
  * Realm inspection over the public Onyx RPC.
  *
  * The inspector reads a realm exactly as the node sees it:
- *   * vm/qfuncs — the exported function signatures of a realm
- *   * vm/qfile  — the file list of a package, and the exact bytes of a file
+ *   * vm/qfuncs: the exported function signatures of a realm
+ *   * vm/qfile: the file list of a package, and the exact bytes of a file
  *
  * Every number and every byte on the inspect route comes from those two
  * queries. When a query fails, the failure is reported; nothing is faked.

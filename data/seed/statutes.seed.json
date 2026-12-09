@@ -1,83 +1,209 @@
 {
   "schema": "lintel.seed.v1",
-  "description": "Seed plan for the Lintel policy realm on Onyx. Each call is sent as a signed MsgCall in order. Adjust the argument lists here if the realm's exported signatures change; the seed script never hardcodes them.",
-  "policyRealm": "gno.land/r/deployer/lintel",
+  "description": "Seed plan for the Lintel policy realm on Onyx. Every call is sent as a signed MsgCall in the order given. The package paths and the agent address in this plan are placeholders ({POLICY_PKG}, {TREASURY_PKG}, {PURE_PKG}, {AGENT_ADDR}, {STATUTE_KEY}) that scripts/seed-onyx.sh resolves from the funded deployer account before anything is signed, so the plan never carries a literal namespace. The statute carries three sections: §01 a single outflow cap of 500000ugnot, §02 a recipient allowlist plus an origin lock, and §03 a 1000000ugnot spend cap over a 200 block window together with a 5000bps reserve floor. The plan finishes with one allowed crossing and one recorded refused crossing.",
+  "policyRealm": "{POLICY_PKG}",
   "calls": [
     {
-      "label": "statute:single-outflow-cap",
+      "label": "statute:01-single-outflow-cap",
       "kind": "statute",
-      "pkgpath": "gno.land/r/deployer/lintel",
+      "pkgpath": "{POLICY_PKG}",
       "func": "RegisterClause",
       "args": [
-        "single-outflow-cap",
-        "MaxSingleOutflow",
-        "1000000ugnot"
+        "{TREASURY_PKG}",
+        "{AGENT_ADDR}",
+        "01-single-outflow-cap",
+        "Single Outflow Cap",
+        "AmountLimit",
+        "500000",
+        "0",
+        "0",
+        "0",
+        "",
+        "",
+        "false",
+        "amount <= 500000ugnot"
       ]
     },
     {
-      "label": "statute:recipient-allowlist",
+      "label": "statute:02-recipient-allowlist",
       "kind": "statute",
-      "pkgpath": "gno.land/r/deployer/lintel",
+      "pkgpath": "{POLICY_PKG}",
       "func": "RegisterClause",
       "args": [
-        "recipient-allowlist",
+        "{TREASURY_PKG}",
+        "{AGENT_ADDR}",
+        "02-recipient-allowlist",
+        "Recipient Allowlist",
         "RecipientAllowlist",
-        "g1linteltreasury0000000000000000000000000000000"
+        "0",
+        "0",
+        "0",
+        "0",
+        "{AGENT_ADDR}",
+        "",
+        "true",
+        "recipient in allowlist"
       ]
     },
     {
-      "label": "statute:window-rate-cap",
+      "label": "statute:02-origin-lock",
       "kind": "statute",
-      "pkgpath": "gno.land/r/deployer/lintel",
+      "pkgpath": "{POLICY_PKG}",
       "func": "RegisterClause",
       "args": [
-        "window-rate-cap",
+        "{TREASURY_PKG}",
+        "{AGENT_ADDR}",
+        "02-origin-lock",
+        "Origin Lock",
+        "OriginLock",
+        "0",
+        "0",
+        "0",
+        "0",
+        "",
+        "",
+        "false",
+        "caller == originCaller"
+      ]
+    },
+    {
+      "label": "statute:03-window-reserve-floor",
+      "kind": "statute",
+      "pkgpath": "{POLICY_PKG}",
+      "func": "RegisterClause",
+      "args": [
+        "{TREASURY_PKG}",
+        "{AGENT_ADDR}",
+        "03-window-reserve-floor",
+        "Window Spend Cap and Reserve Floor",
         "WindowCap",
-        "3",
-        "60"
+        "1000000",
+        "200",
+        "1000000",
+        "5000",
+        "",
+        "",
+        "false",
+        "windowSpent + amount <= 1000000ugnot && vaultBalanceBefore - amount >= vaultBalanceBefore * 5000 / 10000"
+      ]
+    },
+    {
+      "label": "statute:03-reserve-floor",
+      "kind": "statute",
+      "pkgpath": "{POLICY_PKG}",
+      "func": "RegisterClause",
+      "args": [
+        "{TREASURY_PKG}",
+        "{AGENT_ADDR}",
+        "03-reserve-floor",
+        "Reserve Floor",
+        "ReserveFloor",
+        "1000000",
+        "200",
+        "1000000",
+        "5000",
+        "",
+        "",
+        "false",
+        "vaultBalanceBefore - amount >= vaultBalanceBefore * 5000 / 10000"
+      ]
+    },
+    {
+      "label": "toggle:02-origin-lock:off",
+      "kind": "toggle",
+      "pkgpath": "{POLICY_PKG}",
+      "func": "ToggleClause",
+      "args": [
+        "{STATUTE_KEY}",
+        "02-origin-lock",
+        "false"
+      ]
+    },
+    {
+      "label": "toggle:02-origin-lock:on",
+      "kind": "toggle",
+      "pkgpath": "{POLICY_PKG}",
+      "func": "ToggleClause",
+      "args": [
+        "{STATUTE_KEY}",
+        "02-origin-lock",
+        "true"
       ]
     },
     {
       "label": "receipt:allowed",
       "kind": "receipt-allowed",
-      "pkgpath": "gno.land/r/deployer/lintel",
+      "pkgpath": "{POLICY_PKG}",
       "func": "CheckAndRecord",
       "args": [
+        "{AGENT_ADDR}",
         "AgentPayout",
-        "g1linteltreasury0000000000000000000000000000000",
-        "100000ugnot",
-        "single-outflow-cap"
+        "{AGENT_ADDR}",
+        "100000",
+        "2000000",
+        "recipient={AGENT_ADDR};amount=100000"
       ]
     },
     {
       "label": "receipt:halted",
       "kind": "receipt-halted",
-      "pkgpath": "gno.land/r/deployer/lintel",
-      "func": "RecordRefusal",
+      "pkgpath": "{POLICY_PKG}",
+      "func": "CheckAndRecord",
       "args": [
+        "{AGENT_ADDR}",
         "AgentPayout",
-        "g1lintelunlisted0000000000000000000000000000000",
-        "9000000ugnot",
-        "recipient-allowlist",
-        "recipient is not on the allowlist"
+        "{AGENT_ADDR}",
+        "900000",
+        "2000000",
+        "recipient={AGENT_ADDR};amount=900000"
+      ]
+    },
+    {
+      "label": "breaker:trip",
+      "kind": "breaker-trip",
+      "pkgpath": "{POLICY_PKG}",
+      "func": "TripCircuitBreaker",
+      "args": [
+        "{STATUTE_KEY}",
+        "seed check of the circuit breaker"
+      ]
+    },
+    {
+      "label": "breaker:reset",
+      "kind": "breaker-reset",
+      "pkgpath": "{POLICY_PKG}",
+      "func": "ResetCircuitBreaker",
+      "args": [
+        "{STATUTE_KEY}",
+        "seed check of the circuit breaker"
       ]
     }
   ],
   "queries": [
     {
       "label": "statutes",
-      "pkgpath": "gno.land/r/deployer/lintel",
+      "pkgpath": "{POLICY_PKG}",
       "expr": "GetStatuteJSON()"
     },
     {
       "label": "receipts",
-      "pkgpath": "gno.land/r/deployer/lintel",
+      "pkgpath": "{POLICY_PKG}",
       "expr": "GetReceiptsJSON()"
     },
     {
       "label": "stats",
-      "pkgpath": "gno.land/r/deployer/lintel",
+      "pkgpath": "{POLICY_PKG}",
       "expr": "GetStatsJSON()"
+    },
+    {
+      "label": "simulate:allowed",
+      "pkgpath": "{POLICY_PKG}",
+      "expr": "SimulateCheck(\"{TREASURY_PKG}\",\"{AGENT_ADDR}\",\"AgentPayout\",\"{AGENT_ADDR}\",100000,2000000)"
+    },
+    {
+      "label": "simulate:halted",
+      "pkgpath": "{POLICY_PKG}",
+      "expr": "SimulateCheck(\"{TREASURY_PKG}\",\"{AGENT_ADDR}\",\"AgentPayout\",\"{AGENT_ADDR}\",900000,2000000)"
     }
   ]
 }

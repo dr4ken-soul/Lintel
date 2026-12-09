@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { ClauseComposer } from './clause-composer';
 import { CrossingTraceRail, type CrossingTrace } from './crossing-ledger';
@@ -16,6 +16,7 @@ export interface LivingStatuteHomeProps {
   nodeState: 'live' | 'offline';
   policyPackage: string;
   treasuryPackage: string;
+  children?: ReactNode;
 }
 
 /**
@@ -32,6 +33,7 @@ export function LivingStatuteHome({
   nodeState,
   policyPackage,
   treasuryPackage,
+  children,
 }: LivingStatuteHomeProps) {
   const router = useRouter();
   const [composerOpen, setComposerOpen] = useState(false);
@@ -48,9 +50,9 @@ export function LivingStatuteHome({
         source: 'realm' as const,
         frames: [
           { id: 'crossing', label: 'Crossing', detail: receipt.action || 'crossing' },
-          { id: 'recipient', label: 'Recipient', detail: receipt.recipient || '—', mono: true },
-          { id: 'amount', label: 'Amount', detail: receipt.amount || '—', mono: true },
-          { id: 'clause', label: 'Decided by', detail: receipt.clause || '—', mono: true },
+          { id: 'recipient', label: 'Recipient', detail: receipt.recipient || 'not recorded', mono: true },
+          { id: 'amount', label: 'Amount', detail: receipt.amount || 'not recorded', mono: true },
+          { id: 'clause', label: 'Decided by', detail: receipt.clause || 'not recorded', mono: true },
         ],
         verdict: receipt.verdict === 'ALLOWED' ? ('ALLOWED' as const) : ('HALTED' as const),
         reason: receipt.reason,
@@ -66,11 +68,11 @@ export function LivingStatuteHome({
   }, []);
 
   return (
-    <div className="mx-auto max-w-[1400px] px-5 py-12 md:px-8 md:py-16">
-      <p className="section-index">THE STATUTE</p>
-
-      <div className="mt-8 grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+    <div className="mx-auto max-w-[1400px] px-5 py-6 md:px-8 md:py-8">
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
         <div className="min-w-0">
+          {children}
+
           <LivingStatuteLedger
             clauses={clauses}
             receipts={receipts}
@@ -108,7 +110,7 @@ export function LivingStatuteHome({
           </div>
         </div>
 
-        <div className="lg:sticky lg:top-[100px]">
+        <div className="lg:sticky lg:top-[72px]">
           <CrossingTraceRail
             traces={traces}
             emptyMessage={

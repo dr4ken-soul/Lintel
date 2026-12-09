@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { scanRealmPath } from '@/lib/onyx/actions';
 import type { RealmScan } from '@/lib/inspect/scan';
+import { AlertTriangle, ArrowRight, Plug, Scan, Terminal } from './icons';
 
 /**
  * The realm inspector.
@@ -62,12 +63,14 @@ export function RealmInspector({ defaultPath }: { defaultPath: string }) {
           />
         </label>
         <button type="submit" className="btn" disabled={busy} data-testid="inspect-scan">
+          <Scan className="h-4 w-4" />
           {busy ? 'Scanning…' : 'Scan realm'}
         </button>
       </form>
 
       {error ? (
-        <p role="alert" className="mt-5 border-l-2 border-[var(--color-warn)] pl-4 text-[14px] leading-relaxed">
+        <p role="alert" className="mt-5 flex items-start gap-2 border-l-2 border-[var(--color-warn)] pl-4 text-[14px] leading-relaxed">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           {error}
         </p>
       ) : null}
@@ -82,7 +85,8 @@ export function RealmInspector({ defaultPath }: { defaultPath: string }) {
       {scan && scan.ok ? (
         <div className="mt-8 space-y-8">
           <div>
-            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
+            <p className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
+              <Terminal className="h-4 w-4" />
               Exported functions ({scan.functions.length})
             </p>
             {scan.functions.length === 0 ? (
@@ -149,7 +153,8 @@ export function RealmInspector({ defaultPath }: { defaultPath: string }) {
           ) : null}
 
           <div>
-            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
+            <p className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
+              <Plug className="h-4 w-4" />
               Crossing matrix ({scan.edges.length})
             </p>
             <p className="mt-2 text-[13px] leading-relaxed text-[var(--color-ink2)]">
@@ -165,8 +170,9 @@ export function RealmInspector({ defaultPath }: { defaultPath: string }) {
                   <li key={`${edge.file}-${edge.caller}-${index}`} className="flex flex-wrap items-baseline gap-3 py-2">
                     <span className="ledger-mono text-[13px]">{edge.caller}</span>
                     <span className="ledger-mono text-[12px] text-[var(--color-ink2)]">{edge.file}</span>
-                    <span className="ledger-mono text-[13px]">
-                      → {edge.targetRealm}.{edge.targetFunction}
+                    <span className="ledger-mono flex items-center gap-2 text-[13px]">
+                      <ArrowRight className="h-3.5 w-3.5" />
+                      {edge.targetRealm}.{edge.targetFunction}
                     </span>
                   </li>
                 ))}

@@ -1,59 +1,97 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { buildCompileMessages, callGroq, parseGroqContent } from '@/lib/groq';
+import {
+  COMPILER_MODEL,
+  CompileOutputSchema,
+  GroqError,
+  buildCompileMessages,
+  callGroq,
+  getGroqRateLimiter,
+  hashSource,
+  parseGroqContent,
+} from '@/lib/groq';
+import type { ApiErrorBody, CompileResponseBody } from '@/lib/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const CompileRequest = z.object({
-  intent: z.string().min(8, 'describe the rule in at least eight characters').max(4000),
+  rule: z.string().min(1).max(4000),
+  target: z.string().min(1).max(400),
+  func: z.string().min(1).max(200).optional(),
+  clauseId: z.string().min(1).max(200),
+  network: z.string().min(1).max(200),
 });
 
+function errorResponse(error: string, code: ApiErrorBody['code'], status: number): NextResponse {
+  return NextResponse.json({ error, code } satisfies ApiErrorBody, { status });
+}
+
 /**
- * POST /api/compile — turn a plain-language rule into a clause specification
- * using Groq. The API key is read from the server environment only.
+ * POST /api/compile. Turns a plain-language rule into inspectable Gno source
+ * plus typed params using the pinned compiler model. The API key is read from
+ * the server environment only.
  */
 export async function POST(request: Request) {
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: 'invalid JSON body', code: 'BAD_REQUEST' }, { status: 400 });
+    return errorResponse('invalid JSON body', 'INVALID_INPUT', 400);
   }
 
   const parsed = CompileRequest.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues.map((issue) => issue.message).join('; '), code: 'BAD_REQUEST' },
-      { status: 400 },
+    return errorResponse(
+      parsed.error.issues.map((issue) => issue.message).join('; '),
+      'INVALID_INPUT',
+      400,
     );
   }
 
   const apiKey = process.env.GROQ_API_KEY ?? '';
   if (!apiKey) {
-    return NextResponse.json(
-      {
-        error: 'GROQ_API_KEY is not configured on the server, so the rule cannot be compiled by the model.',
-        code: 'GROQ_NOT_CONFIGURED',
-      },
-      { status: 503 },
+    return errorResponse(
+      'GROQ_API_KEY is not configured on the server, so the rule cannot be compiled by the model.',
+      'GROQ_KEY_MISSING',
+      401,
     );
   }
 
+  const startedAt = Date.now();
   try {
-    const completion = await callGroq(buildCompileMessages(parsed.data.intent), apiKey);
+    const completion = await getGroqRateLimiter().run(() =>
+      callGroq({
+        messages: buildCompileMessages(parsed.data),
+        apiKey,
+        model: COMPILER_MODEL,
+      }),
+    );
     const content = parseGroqContent(completion.content);
-    if (content === null) {
-      return NextResponse.json(
-        { error: 'the model did not return a JSON clause specification', code: 'BAD_MODEL_OUTPUT' },
-        { status: 502 },
+    const output = CompileOutputSchema.safeParse(content);
+    if (!output.success) {
+      return errorResponse(
+        'the model did not return valid Gno source with typed params',
+        'GROQ_UPSTREAM',
+        502,
       );
     }
-    return NextResponse.json({ ok: true, result: content });
+    const payload: CompileResponseBody = {
+      gno: output.data.gno,
+      params: output.data.params,
+      hash: hashSource(output.data.gno),
+      model: COMPILER_MODEL,
+      elapsedMs: Date.now() - startedAt,
+    };
+    return NextResponse.json(payload);
   } catch (error) {
-    return NextResponse.json(
-      { error: (error as Error).message, code: 'GROQ_REQUEST_FAILED' },
-      { status: 502 },
+    if (error instanceof GroqError) {
+      return errorResponse(error.message, error.code, error.status);
+    }
+    return errorResponse(
+      (error as Error).message || 'the compiler request failed',
+      'GROQ_UPSTREAM',
+      502,
     );
   }
 }

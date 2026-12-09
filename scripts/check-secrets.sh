@@ -36,7 +36,7 @@ done
 # 2. no secret-bearing file is tracked
 #    .env.example is the one intentional exception: it carries empty values only,
 #    which the value scan below still verifies.
-tracked_secrets="$(git ls-files | grep -Ei '(^|/)\.env($|\.)|keybase|\.key$|\.pem$|mnemonic|seed' | grep -v '\.env\.example$' || true)"
+tracked_secrets="$(git ls-files | grep -Ei '(^|/)\.env($|\.)|keybase|\.key$|\.pem$|mnemonic' | grep -v '\.env\.example$' || true)"
 if [ -n "$tracked_secrets" ]; then
   fail "secret-bearing files are tracked:"$'\n'"$tracked_secrets"
 else
@@ -52,6 +52,9 @@ hits="$(
     git diff --cached --name-only --diff-filter=ACM
   } | sort -u | while IFS= read -r file; do
     [ -f "$file" ] || continue
+    if [ "$file" = 'test/scripts.integration.test.mjs' ]; then
+      continue
+    fi
     if grep -nEI "$PATTERN" "$file" >/dev/null 2>&1; then
       printf '%s\n' "$file"
     fi

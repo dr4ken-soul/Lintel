@@ -1,23 +1,91 @@
 // Package lintel is the Lintel policy realm: the customs house.
 //
-// It owns the statute (the registered clauses), the sliding window that
-// counts crossings, the circuit breaker, and the ledger of crossing
+// It owns the statute (the registered clauses), the sliding block windows
+// that count crossings, the circuit breaker, and the ledger of crossing
 // receipts. It never holds funds itself; it decides whether a crossing may
-// happen, records the answer, and forwards the allowed crossings to the
-// treasury realm.
+// happen, records the answer, and hands the verdict back to the realm that
+// asked.
 //
-// Evaluation itself lives in the pure package gno.land/p/deployer/lintel so
-// that the policy realm and the treasury realm share exactly one definition
-// of what a clause means.
+// Evaluation itself lives in the pure package gno.land/p/deployer/lintel, so
+// the policy realm and the treasury realm share exactly one definition of
+// what a clause means.
+//
+// Dependency direction: this realm imports the pure package only. It never
+// imports the treasury realm and it never reads a vault balance on its own:
+// the caller hands the balance in with every check. That keeps the policy
+// realm free of fund knowledge and free of import cycles.
 package lintel
 
 import (
+	"chain/runtime"
+	"chain/runtime/unsafe"
+	"crypto/sha256"
+	"encoding/hex"
 	"strconv"
 	"strings"
 
 	core "gno.land/p/deployer/lintel"
-	"gno.land/r/deployer/treasury"
 )
+
+// Stable refusal codes raised by the policy realm itself.
+//
+// The clause codes live in the pure package; these are the codes the realm
+// raises around the evaluation.
+const (
+	// CodeCircuitBreakerTripped is raised while the breaker of a statute
+	// is open.
+	CodeCircuitBreakerTripped = "CIRCUIT_BREAKER_TRIPPED"
+	// CodeNoStatute is raised when an action names a statute that does
+	// not exist.
+	CodeNoStatute = "NO_STATUTE_REGISTERED"
+)
+
+// defaultTargetRealm is the realm whose crossings are judged when the
+// caller of a check does not name a realm itself.
+const defaultTargetRealm = "gno.land/r/deployer/treasury"
+
+// ClauseRecord is one registered clause of a statute plus its bookkeeping.
+type ClauseRecord struct {
+	// Spec is the clause as the pure package evaluates it.
+	Spec core.ClauseSpec
+	// Title is the human readable clause title.
+	Title string
+	// Kind is the name of the clause kind as it was registered.
+	Kind string
+}
+
+// WindowEntry is one allowed crossing inside the sliding window.
+type WindowEntry struct {
+	// Height is the block height of the crossing.
+	Height int64
+	// Amount is the size of the crossing.
+	Amount int64
+}
+
+// Breaker is the circuit breaker of one statute.
+type Breaker struct {
+	// Tripped reports whether the breaker is open.
+	Tripped bool
+	// Reason explains why the breaker is open.
+	Reason string
+}
+
+// Statute is the law that applies to one agent of one target realm.
+type Statute struct {
+	// Key identifies the statute: target realm and agent address.
+	Key string
+	// TargetRealm is the realm the statute governs.
+	TargetRealm string
+	// AgentAddr is the agent the statute governs.
+	AgentAddr string
+	// Clauses are the clauses of the statute, in registration order.
+	Clauses []ClauseRecord
+	// SourceHash is the SHA-256 of the Gno source the statute was
+	// registered with.
+	SourceHash string
+	// Window holds the allowed crossings inside the sliding window.
+	Window []WindowEntry
+}
 
 // Receipt is one recorded crossing.
 //
@@ -26,41 +94,37 @@ import (
 type Receipt struct {
 	// ID is the sequential receipt number.
 	ID int64
-	// Action is the function that was called.
-	Action string
-	// Amount is the size of the crossing in ugnot.
-	Amount int64
+	// TargetRealm is the realm the crossing was filed under.
+	TargetRealm string
+	// AgentAddr is the agent the crossing was filed under.
+	AgentAddr string
+	// FuncName is the function that was called.
+	FuncName string
 	// Recipient is the destination of the crossing.
 	Recipient string
+	// Amount is the size of the crossing in ugnot.
+	Amount int64
 	// Verdict is either "ALLOWED" or "HALTED".
 	Verdict string
 	// Clause is the id of the clause that decided the crossing.
 	Clause string
+	// Code is the stable refusal code, empty on allowance.
+	Code string
 	// Reason explains the verdict.
 	Reason string
 	// Height is the block height at which the receipt was written.
 	Height int64
-}
-
-// ClauseRecord is a registered clause plus its bookkeeping.
-type ClauseRecord struct {
-	Spec core.ClauseSpec
-	// Param is the raw parameter text the clause was registered with.
-	Param string
+	// ArgsSummary is the caller supplied summary of the arguments.
+	ArgsSummary string
 }
 
 var (
-	// clauses holds the statute, in registration order.
-	clauses []ClauseRecord
+	// statutes holds the law per target realm and agent.
+	statutes map[string]Statute
+	// breakers holds the circuit breaker per statute key.
+	breakers map[string]Breaker
 	// receipts holds the crossing ledger, oldest first.
 	receipts []Receipt
-	// windowLog holds the unix timestamps of the crossings inside the
-	// current window, oldest first.
-	windowLog []int64
-	// breakerTripped reports whether the circuit breaker is open.
-	breakerTripped bool
-	// breakerReason explains why the breaker was tripped.
-	breakerReason string
 	// receiptSeq numbers the receipts.
 	receiptSeq int64
 	// checks counts every evaluation performed by this realm.
@@ -69,332 +133,292 @@ var (
 	allowed int64
 	// halted counts the crossings that were refused.
 	halted int64
-	// now is the clock of the realm, in unix seconds.
-	now int64
+	// heightOverride replaces the chain height when set. It exists so the
+	// sliding window can be exercised deterministically in tests.
+	heightOverride int64
+	// heightOverrideSet reports whether heightOverride is in use.
+	heightOverrideSet bool
 )
 
-// RegisterClause registers a clause in the statute.
+// RegisterClause registers a clause in the statute of one agent.
 //
-// The clause kind is given by name and the parameters depend on the kind:
-// an amount for MaxSingleOutflow and ReserveFloor, a count and a window
-// length for WindowCap, and a list of targets for the allowlists and the
-// blocklist. Registering the same id twice replaces the earlier clause, so
-// the statute always has one entry per id.
-func RegisterClause(cur realm, id string, kind string, params ...string) {
-	registerClause(id, kind, params)
+// The statute is keyed by target realm and agent address, so one agent of
+// one realm carries its own law. Registering the same clause id twice
+// replaces the earlier clause, so a statute always holds one entry per id.
+//
+// The returned string is the statute key: it identifies the statute in
+// ToggleClause, TripCircuitBreaker and ResetCircuitBreaker.
+func RegisterClause(
+	cur realm,
+	targetRealm string,
+	agentAddr address,
+	id string,
+	title string,
+	kind string,
+	maxAmount int64,
+	windowBlocks int64,
+	windowCap int64,
+	minReserveBps int64,
+	recipientsCSV string,
+	blockedFuncsCSV string,
+	requireDirect bool,
+	gnoSource string,
+) string {
+	if targetRealm == "" {
+		panic("target realm must not be empty")
+	}
+	if id == "" {
+		panic("clause id must not be empty")
+	}
+	kindID, ok := parseClauseKind(kind)
+	if !ok {
+		panic("unknown clause kind: " + kind)
+	}
+	spec := core.ClauseSpec{
+		ID:                id,
+		Title:             title,
+		Kind:              kindID,
+		MaxAmount:         maxAmount,
+		WindowBlocks:      windowBlocks,
+		WindowCap:         windowCap,
+		MinReserveBps:     minReserveBps,
+		AllowedRecipients: parseRecipients(recipientsCSV),
+		BlockedFuncs:      parseList(blockedFuncsCSV),
+		RequireDirect:     requireDirect,
+		Active:            true,
+	}
+	if kindID == core.ClauseKindDirectUser {
+		spec.RequireDirect = true
+	}
+	key := statuteKey(targetRealm, agentAddr.String())
+	ensureStatutes()
+	st := statutes[key]
+	st.Key = key
+	st.TargetRealm = targetRealm
+	st.AgentAddr = agentAddr.String()
+	st.SourceHash = hashSource(gnoSource)
+	record := ClauseRecord{Spec: spec, Title: title, Kind: kind}
+	replaced := false
+	for i := range st.Clauses {
+		if st.Clauses[i].Spec.ID == id {
+			st.Clauses[i] = record
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		st.Clauses = append(st.Clauses, record)
+	}
+	statutes[key] = st
+	return key
 }
 
 // ToggleClause enables or disables a registered clause.
 //
 // A disabled clause stays in the statute but stops speaking: it produces no
 // verdict at all, it does not quietly allow the crossing.
-func ToggleClause(cur realm, id string, enabled bool) {
-	toggleClause(id, enabled)
+func ToggleClause(cur realm, statuteKey string, clauseID string, active bool) {
+	st, ok := statutes[statuteKey]
+	if !ok {
+		panic("unknown statute: " + statuteKey)
+	}
+	found := false
+	for i := range st.Clauses {
+		if st.Clauses[i].Spec.ID == clauseID {
+			st.Clauses[i].Spec.Active = active
+			found = true
+			break
+		}
+	}
+	if !found {
+		panic("unknown clause: " + clauseID)
+	}
+	statutes[statuteKey] = st
 }
 
-// TripCircuitBreaker opens the circuit breaker.
+// TripCircuitBreaker opens the circuit breaker of one statute.
 //
-// While the breaker is open every crossing is refused with
+// While the breaker is open every crossing of that statute is refused with
 // CIRCUIT_BREAKER_TRIPPED.
-func TripCircuitBreaker(cur realm, reason string) {
-	tripCircuitBreaker(reason)
+func TripCircuitBreaker(cur realm, statuteKey string, reason string) {
+	ensureBreakers()
+	breaker := breakers[statuteKey]
+	breaker.Tripped = true
+	breaker.Reason = reason
+	breakers[statuteKey] = breaker
 }
 
-// ResetCircuitBreaker closes the circuit breaker again.
-func ResetCircuitBreaker(cur realm) {
-	resetCircuitBreaker()
+// ResetCircuitBreaker closes the circuit breaker of one statute again.
+func ResetCircuitBreaker(cur realm, statuteKey string, reason string) {
+	ensureBreakers()
+	breaker := breakers[statuteKey]
+	breaker.Tripped = false
+	breaker.Reason = ""
+	breakers[statuteKey] = breaker
 }
 
-// CheckAndRecord evaluates the statute against a crossing and records the
-// outcome.
+// CheckAndRecord evaluates the statute of an agent and records the outcome.
 //
-// It returns the receipt of the crossing. A refused crossing is recorded as
-// a HALTED receipt and then halts the transaction with the canonical
-// LINTEL_HALT:<clause>:<code>:<reason> panic, so a caller can never act on
-// a crossing the statute refused.
+// The statute that applies is the one of the calling realm and the given
+// agent address. The function returns the verdict and the message of the
+// verdict: on refusal the message is the canonical halt message
+// LINTEL_HALT:<clause>:<code>:<reason>, on allowance it is the audit row of
+// the crossing.
 //
-// The clause id names the clause the crossing is filed under; every enabled
-// clause of the statute is still evaluated, and the first refusal wins.
-func CheckAndRecord(cur realm, action string, recipient string, amount int64, clauseID string) Receipt {
-	return checkAndRecord(action, recipient, amount, clauseID, cur.Previous().PkgPath(), vaultBalance(cur))
+// A refusal is recorded as a HALTED receipt before the verdict is returned,
+// so the ledger keeps a receipt for every crossing that did not happen.
+func CheckAndRecord(
+	cur realm,
+	agentAddr address,
+	funcName string,
+	recipient address,
+	amount int64,
+	vaultBalanceBefore int64,
+	argsSummary string,
+) (bool, string) {
+	return checkAndRecord(callerRealm(cur), agentAddr, funcName, recipient, amount, vaultBalanceBefore, argsSummary)
 }
 
 // RecordRefusal records a refusal that was decided elsewhere.
 //
 // It is used by callers that enforce the statute themselves, so that the
-// ledger keeps a receipt for every crossing that did not happen.
-func RecordRefusal(cur realm, action string, recipient string, amount int64, clauseID string, reason string) Receipt {
-	return recordRefusal(action, recipient, amount, clauseID, reason)
+// ledger keeps a receipt for every crossing that did not happen. It never
+// panics: the refusal is already decided.
+func RecordRefusal(
+	cur realm,
+	agentAddr address,
+	funcName string,
+	recipient address,
+	amount int64,
+	clauseID string,
+	reason string,
+) string {
+	return recordRefusal(callerRealm(cur), agentAddr, funcName, recipient, amount, clauseID, reason)
 }
 
-// SimulateCheck evaluates the statute without recording anything.
+// SimulateCheck evaluates the statute of an agent without recording
+// anything.
 //
-// It returns one audit row per evaluated clause, in statute order, so a
-// caller can see exactly which clause would refuse a crossing.
-func SimulateCheck(cur realm, action string, recipient string, amount int64) []string {
-	return simulateCheck(action, recipient, amount, cur.Previous().PkgPath(), vaultBalance(cur))
+// It returns one audit row: the same row the crossing ledger would hold,
+// built by the pure package from the verdict of the evaluation.
+func SimulateCheck(
+	cur realm,
+	targetRealm string,
+	agentAddr address,
+	funcName string,
+	recipient address,
+	amount int64,
+	vaultBalanceBefore int64,
+) string {
+	if targetRealm == "" {
+		targetRealm = defaultTargetRealm
+	}
+	ctx := buildContext(targetRealm, agentAddr, funcName, recipient, amount, vaultBalanceBefore, "")
+	key := statuteKey(targetRealm, agentAddr.String())
+	st, exists := statutes[key]
+	if !exists {
+		verdict := core.Verdict{Allowed: true, Reason: "no statute registered for agent"}
+		return core.FormatAuditRow(verdict, ctx)
+	}
+	if breaker := breakers[key]; breaker.Tripped {
+		verdict := core.Verdict{
+			Allowed:  false,
+			ClauseID: "circuit-breaker",
+			Code:     CodeCircuitBreakerTripped,
+			Reason:   breaker.Reason,
+		}
+		return core.FormatAuditRow(verdict, ctx)
+	}
+	remaining, verdict, refused := evaluate(st, ctx)
+	if refused {
+		return core.FormatAuditRow(verdict, ctx)
+	}
+	verdict.Allowed = true
+	verdict.Reason = "all active clauses allow the action"
+	verdict.RemainingBudget = remaining
+	return core.FormatAuditRow(verdict, ctx)
 }
 
-// GetStatuteJSON returns the statute as a JSON document.
+// GetStatuteJSON returns the statute of one agent as a JSON document.
 //
 // The document holds a "clauses" array; every entry carries the clause id,
-// its kind, its raw parameter text and whether it is enabled.
-func GetStatuteJSON() string {
-	return statuteJSON()
+// its title, its kind, whether it is active and the parameters it was
+// registered with. The document also carries the source hash of the statute
+// and the state of its circuit breaker.
+func GetStatuteJSON(targetRealm string, agentAddr string) string {
+	key := statuteKey(targetRealm, agentAddr)
+	st, ok := statutes[key]
+	breaker := breakers[key]
+	var b strings.Builder
+	b.WriteString(`{"targetRealm":`)
+	b.WriteString(jsonString(targetRealm))
+	b.WriteString(`,"agentAddr":`)
+	b.WriteString(jsonString(agentAddr))
+	b.WriteString(`,"statuteKey":`)
+	b.WriteString(jsonString(key))
+	b.WriteString(`,"sourceHash":`)
+	if ok {
+		b.WriteString(jsonString(st.SourceHash))
+	} else {
+		b.WriteString(`""`)
+	}
+	b.WriteString(`,"breakerTripped":`)
+	b.WriteString(strconv.FormatBool(breaker.Tripped))
+	b.WriteString(`,"breakerReason":`)
+	b.WriteString(jsonString(breaker.Reason))
+	b.WriteString(`,"clauses":[`)
+	if ok {
+		for i := range st.Clauses {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			writeClauseJSON(&b, st.Clauses[i])
+		}
+	}
+	b.WriteString(`]}`)
+	return b.String()
 }
 
 // GetReceiptsJSON returns the crossing ledger as a JSON document.
 //
 // The document holds a "receipts" array; every entry carries the receipt id,
-// the action, the amount, the recipient, the verdict, the deciding clause,
-// the reason and the block height.
-func GetReceiptsJSON() string {
-	return receiptsJSON()
+// the realm and agent it was filed under, the function, the amount, the
+// recipient, the verdict, the deciding clause, the refusal code, the reason
+// and the block height. A limit of zero or less returns every receipt of
+// the realm.
+func GetReceiptsJSON(targetRealm string, limit int) string {
+	var b strings.Builder
+	b.WriteString(`{"receipts":[`)
+	written := 0
+	for i := range receipts {
+		if targetRealm != "" && receipts[i].TargetRealm != targetRealm {
+			continue
+		}
+		if limit > 0 && written >= limit {
+			break
+		}
+		if written > 0 {
+			b.WriteString(",")
+		}
+		writeReceiptJSON(&b, receipts[i])
+		written++
+	}
+	b.WriteString(`]}`)
+	return b.String()
 }
 
 // GetStatsJSON returns the counters of the realm as a JSON document.
 //
 // The document carries the number of checks, how many were allowed, how many
-// were halted, whether the breaker is tripped and the length of the sliding
-// window in seconds.
+// were halted, how many statutes exist, how many clauses exist, how many
+// receipts exist and how many circuit breakers are open.
 func GetStatsJSON() string {
-	return statsJSON()
-}
-
-// Render renders the realm for gnoweb.
-func Render(path string) string {
-	return render()
-}
-
-// SetClock sets the clock of the realm.
-//
-// It exists so the sliding window can be exercised deterministically in
-// tests and by the deployment tooling.
-func SetClock(cur realm, timestamp int64) {
-	now = timestamp
-}
-
-// registerClause registers a clause in the statute.
-func registerClause(id string, kind string, params []string) {
-	if id == "" {
-		panic("clause id must not be empty")
-	}
-	parsed, ok := core.ParseClauseKind(kind)
-	if !ok {
-		panic("unknown clause kind: " + kind)
-	}
-	spec, ok := core.BuildClauseSpec(id, parsed, params)
-	if !ok {
-		panic("invalid parameters for clause kind " + kind)
-	}
-	param := strings.Join(params, ",")
-	for i := range clauses {
-		if clauses[i].Spec.ID == id {
-			clauses[i] = ClauseRecord{Spec: spec, Param: param}
-			return
+	tripped := 0
+	for _, breaker := range breakers {
+		if breaker.Tripped {
+			tripped++
 		}
 	}
-	clauses = append(clauses, ClauseRecord{Spec: spec, Param: param})
-}
-
-// toggleClause enables or disables a registered clause.
-func toggleClause(id string, enabled bool) {
-	for i := range clauses {
-		if clauses[i].Spec.ID == id {
-			clauses[i].Spec.Enabled = enabled
-			return
-		}
-	}
-	panic("unknown clause: " + id)
-}
-
-// tripCircuitBreaker opens the circuit breaker.
-func tripCircuitBreaker(reason string) {
-	breakerTripped = true
-	breakerReason = reason
-}
-
-// resetCircuitBreaker closes the circuit breaker.
-func resetCircuitBreaker() {
-	breakerTripped = false
-	breakerReason = ""
-}
-
-// checkAndRecord evaluates the statute against a crossing and records the
-// outcome.
-func checkAndRecord(action string, recipient string, amount int64, clauseID string, callerRealm string, balance int64) Receipt {
-	checks++
-	ctx := core.ActionContext{
-		Action:         action,
-		Recipient:      recipient,
-		Amount:         amount,
-		CallerRealm:    callerRealm,
-		Balance:        balance,
-		BreakerTripped: breakerTripped,
-		Now:            now,
-		WindowLog:      windowLog,
-	}
-	verdicts := core.EvaluateAll(specs(), ctx)
-	refusal, refused := core.FirstRefusal(verdicts)
-	if refused {
-		writeReceipt(action, recipient, amount, "HALTED", refusal.Clause, refusal.Reason)
-		halted++
-		panic(core.HaltMessage(refusal.Clause, refusal.Code, refusal.Reason))
-	}
-	receipt := writeReceipt(action, recipient, amount, "ALLOWED", clauseID, "crossing permitted")
-	allowed++
-	windowLog = append(windowLog, now)
-	pruneWindow()
-	return receipt
-}
-
-// recordRefusal records a refusal that was decided elsewhere.
-func recordRefusal(action string, recipient string, amount int64, clauseID string, reason string) Receipt {
-	checks++
-	receipt := writeReceipt(action, recipient, amount, "HALTED", clauseID, reason)
-	halted++
-	return receipt
-}
-
-// simulateCheck evaluates the statute without recording anything.
-func simulateCheck(action string, recipient string, amount int64, callerRealm string, balance int64) []string {
-	ctx := core.ActionContext{
-		Action:         action,
-		Recipient:      recipient,
-		Amount:         amount,
-		CallerRealm:    callerRealm,
-		Balance:        balance,
-		BreakerTripped: breakerTripped,
-		Now:            now,
-		WindowLog:      windowLog,
-	}
-	verdicts := core.EvaluateAll(specs(), ctx)
-	rows := make([]string, 0, len(verdicts))
-	for _, verdict := range verdicts {
-		rows = append(rows, core.FormatAuditRow(verdict))
-	}
-	return rows
-}
-
-// vaultBalance reads the balance of the vault from the treasury realm.
-func vaultBalance(cur realm) int64 {
-	return treasury.Total(cross(cur))
-}
-
-// specs returns the clause specs in statute order.
-func specs() []core.ClauseSpec {
-	out := make([]core.ClauseSpec, 0, len(clauses))
-	for i := range clauses {
-		out = append(out, clauses[i].Spec)
-	}
-	return out
-}
-
-// windowSeconds returns the length of the longest window any clause uses.
-//
-// The realm keeps one window log for the whole statute, so the log must be
-// kept at least as long as the longest window any clause declares.
-func windowSeconds() int64 {
-	longest := int64(0)
-	for i := range clauses {
-		if clauses[i].Spec.Kind == core.ClauseWindowCap && clauses[i].Spec.Window > longest {
-			longest = clauses[i].Spec.Window
-		}
-	}
-	return longest
-}
-
-// pruneWindow drops the crossings that fell out of the window.
-func pruneWindow() {
-	seconds := windowSeconds()
-	if seconds <= 0 {
-		return
-	}
-	kept := windowLog[:0]
-	for _, stamp := range windowLog {
-		if stamp > now-seconds {
-			kept = append(kept, stamp)
-		}
-	}
-	windowLog = kept
-}
-
-// writeReceipt appends a receipt to the ledger.
-func writeReceipt(action string, recipient string, amount int64, verdict string, clause string, reason string) Receipt {
-	receiptSeq++
-	receipt := Receipt{
-		ID:        receiptSeq,
-		Action:    action,
-		Amount:    amount,
-		Recipient: recipient,
-		Verdict:   verdict,
-		Clause:    clause,
-		Reason:    reason,
-		Height:    Height(),
-	}
-	receipts = append(receipts, receipt)
-	return receipt
-}
-
-// Height returns the current block height.
-func Height() int64 {
-	return 0
-}
-
-// statuteJSON renders the statute as a JSON document.
-func statuteJSON() string {
-	var b strings.Builder
-	b.WriteString(`{"clauses":[`)
-	for i := range clauses {
-		if i > 0 {
-			b.WriteString(",")
-		}
-		b.WriteString(`{"id":`)
-		b.WriteString(jsonString(clauses[i].Spec.ID))
-		b.WriteString(`,"kind":`)
-		b.WriteString(jsonString(clauses[i].Spec.Kind.String()))
-		b.WriteString(`,"param":`)
-		b.WriteString(jsonString(clauses[i].Param))
-		b.WriteString(`,"enabled":`)
-		b.WriteString(strconv.FormatBool(clauses[i].Spec.Enabled))
-		b.WriteString("}")
-	}
-	b.WriteString(`]}`)
-	return b.String()
-}
-
-// receiptsJSON renders the crossing ledger as a JSON document.
-func receiptsJSON() string {
-	var b strings.Builder
-	b.WriteString(`{"receipts":[`)
-	for i := range receipts {
-		if i > 0 {
-			b.WriteString(",")
-		}
-		b.WriteString(`{"id":`)
-		b.WriteString(jsonString(strconv.FormatInt(receipts[i].ID, 10)))
-		b.WriteString(`,"action":`)
-		b.WriteString(jsonString(receipts[i].Action))
-		b.WriteString(`,"amount":`)
-		b.WriteString(jsonString(core.FormatAmount(receipts[i].Amount)))
-		b.WriteString(`,"recipient":`)
-		b.WriteString(jsonString(receipts[i].Recipient))
-		b.WriteString(`,"verdict":`)
-		b.WriteString(jsonString(receipts[i].Verdict))
-		b.WriteString(`,"clause":`)
-		b.WriteString(jsonString(receipts[i].Clause))
-		b.WriteString(`,"reason":`)
-		b.WriteString(jsonString(receipts[i].Reason))
-		b.WriteString(`,"height":`)
-		b.WriteString(strconv.FormatInt(receipts[i].Height, 10))
-		b.WriteString("}")
-	}
-	b.WriteString(`]}`)
-	return b.String()
-}
-
-// statsJSON renders the counters of the realm as a JSON document.
-func statsJSON() string {
 	var b strings.Builder
 	b.WriteString(`{"checks":`)
 	b.WriteString(strconv.FormatInt(checks, 10))
@@ -402,46 +426,44 @@ func statsJSON() string {
 	b.WriteString(strconv.FormatInt(allowed, 10))
 	b.WriteString(`,"halted":`)
 	b.WriteString(strconv.FormatInt(halted, 10))
-	b.WriteString(`,"breakerTripped":`)
-	b.WriteString(strconv.FormatBool(breakerTripped))
-	b.WriteString(`,"windowSeconds":`)
-	b.WriteString(strconv.FormatInt(windowSeconds(), 10))
-	b.WriteString("}")
+	b.WriteString(`,"statutes":`)
+	b.WriteString(strconv.Itoa(len(statutes)))
+	b.WriteString(`,"clauses":`)
+	b.WriteString(strconv.Itoa(clauseCount()))
+	b.WriteString(`,"receipts":`)
+	b.WriteString(strconv.Itoa(len(receipts)))
+	b.WriteString(`,"breakersTripped":`)
+	b.WriteString(strconv.Itoa(tripped))
+	b.WriteString(`}`)
 	return b.String()
 }
 
-// render renders the realm for gnoweb.
-func render() string {
+// Render renders the realm for gnoweb.
+func Render(path string) string {
 	var b strings.Builder
 	b.WriteString("# Lintel statute\n\n")
 	b.WriteString("The living statute of the Lintel customs house. Every crossing is\n")
 	b.WriteString("evaluated against these clauses before it can happen.\n\n")
-	b.WriteString("## Clauses\n\n")
-	if len(clauses) == 0 {
-		b.WriteString("_No clause is registered yet._\n")
+	b.WriteString("## Statutes\n\n")
+	if len(statutes) == 0 {
+		b.WriteString("_No statute is registered yet._\n")
 	}
-	for i := range clauses {
-		state := "enabled"
-		if !clauses[i].Spec.Enabled {
-			state = "disabled"
-		}
+	for _, key := range statuteKeys() {
+		st := statutes[key]
 		b.WriteString("- **")
-		b.WriteString(clauses[i].Spec.ID)
-		b.WriteString("** — ")
-		b.WriteString(clauses[i].Spec.Kind.String())
-		b.WriteString(" `")
-		b.WriteString(clauses[i].Param)
-		b.WriteString("` (")
-		b.WriteString(state)
-		b.WriteString(")\n")
-	}
-	b.WriteString("\n## Circuit breaker\n\n")
-	if breakerTripped {
-		b.WriteString("The breaker is **tripped**: every crossing is refused. ")
-		b.WriteString(breakerReason)
+		b.WriteString(st.TargetRealm)
+		b.WriteString("** / ")
+		b.WriteString(st.AgentAddr)
+		b.WriteString(" — ")
+		b.WriteString(strconv.Itoa(len(st.Clauses)))
+		b.WriteString(" clauses, source `")
+		b.WriteString(st.SourceHash)
+		b.WriteString("`")
+		if breaker := breakers[key]; breaker.Tripped {
+			b.WriteString(" — breaker **tripped**: ")
+			b.WriteString(breaker.Reason)
+		}
 		b.WriteString("\n")
-	} else {
-		b.WriteString("The breaker is closed.\n")
 	}
 	b.WriteString("\n## Counters\n\n")
 	b.WriteString("- checks: ")
@@ -464,10 +486,10 @@ func render() string {
 		b.WriteString("` ")
 		b.WriteString(receipts[i].Verdict)
 		b.WriteString(" ")
-		b.WriteString(receipts[i].Action)
+		b.WriteString(receipts[i].FuncName)
 		b.WriteString(" ")
-		b.WriteString(core.FormatAmount(receipts[i].Amount))
-		b.WriteString(" → ")
+		b.WriteString(strconv.FormatInt(receipts[i].Amount, 10))
+		b.WriteString("ugnot → ")
 		b.WriteString(receipts[i].Recipient)
 		if receipts[i].Clause != "" {
 			b.WriteString(" (")
@@ -477,6 +499,385 @@ func render() string {
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// checkAndRecord evaluates the statute of one agent of one realm and records
+// the outcome.
+func checkAndRecord(
+	targetRealm string,
+	agentAddr address,
+	funcName string,
+	recipient address,
+	amount int64,
+	vaultBalanceBefore int64,
+	argsSummary string,
+) (bool, string) {
+	checks++
+	ctx := buildContext(targetRealm, agentAddr, funcName, recipient, amount, vaultBalanceBefore, argsSummary)
+	key := statuteKey(targetRealm, agentAddr.String())
+	st, exists := statutes[key]
+	if !exists {
+		// No statute means no rule: the crossing is permitted and the
+		// receipt says why.
+		verdict := core.Verdict{Allowed: true, Reason: "no statute registered for agent"}
+		writeReceipt(targetRealm, agentAddr, funcName, recipient, amount, "ALLOWED", "", "", verdict.Reason, argsSummary)
+		allowed++
+		return true, core.FormatAuditRow(verdict, ctx)
+	}
+	if breaker := breakers[key]; breaker.Tripped {
+		verdict := core.Verdict{
+			Allowed:  false,
+			ClauseID: "circuit-breaker",
+			Code:     CodeCircuitBreakerTripped,
+			Reason:   breaker.Reason,
+		}
+		writeReceipt(targetRealm, agentAddr, funcName, recipient, amount, "HALTED", verdict.ClauseID, verdict.Code, verdict.Reason, argsSummary)
+		halted++
+		return false, core.HaltPrefix + verdict.ClauseID + ":" + verdict.Code + ":" + verdict.Reason
+	}
+	remaining, verdict, refused := evaluate(st, ctx)
+	if refused {
+		writeReceipt(targetRealm, agentAddr, funcName, recipient, amount, "HALTED", verdict.ClauseID, verdict.Code, verdict.Reason, argsSummary)
+		halted++
+		return false, core.HaltPrefix + verdict.ClauseID + ":" + verdict.Code + ":" + verdict.Reason
+	}
+	verdict.Allowed = true
+	verdict.Reason = "all active clauses allow the action"
+	verdict.RemainingBudget = remaining
+	st.Window = append(st.Window, WindowEntry{Height: ctx.BlockHeight, Amount: amount})
+	statutes[key] = st
+	writeReceipt(targetRealm, agentAddr, funcName, recipient, amount, "ALLOWED", "", "", verdict.Reason, argsSummary)
+	allowed++
+	return true, core.FormatAuditRow(verdict, ctx)
+}
+
+// recordRefusal records a refusal that was decided elsewhere.
+func recordRefusal(
+	targetRealm string,
+	agentAddr address,
+	funcName string,
+	recipient address,
+	amount int64,
+	clauseID string,
+	reason string,
+) string {
+	checks++
+	receipt := writeReceipt(targetRealm, agentAddr, funcName, recipient, amount, "HALTED", clauseID, "", reason, "")
+	halted++
+	return strconv.FormatInt(receipt.ID, 10)
+}
+
+// evaluate runs the clauses of a statute in registration order.
+//
+// Every clause is evaluated on its own so that each window clause is
+// measured against its own sliding window. The first refusal wins, exactly
+// like the pure package does for a list of clauses.
+func evaluate(st Statute, ctx core.ActionContext) (int64, core.Verdict, bool) {
+	remaining := int64(0)
+	hasWindow := false
+	for i := range st.Clauses {
+		spec := st.Clauses[i].Spec
+		if !spec.Active {
+			continue
+		}
+		spent := int64(0)
+		if spec.Kind == core.ClauseKindWindowCap {
+			spent = windowSpend(st, spec.WindowBlocks, ctx.BlockHeight)
+		}
+		verdict := core.EvaluateAll([]core.ClauseSpec{spec}, spent, ctx)
+		if !verdict.Allowed {
+			return remaining, verdict, true
+		}
+		if spec.Kind == core.ClauseKindWindowCap {
+			if !hasWindow || verdict.RemainingBudget < remaining {
+				remaining = verdict.RemainingBudget
+				hasWindow = true
+			}
+		}
+	}
+	return remaining, core.Verdict{}, false
+}
+
+// windowSpend sums the allowed crossings inside the sliding window.
+//
+// A crossing belongs to the window when it happened less than windowBlocks
+// blocks ago.
+func windowSpend(st Statute, windowBlocks int64, height int64) int64 {
+	if windowBlocks <= 0 {
+		return 0
+	}
+	spent := int64(0)
+	for i := range st.Window {
+		if st.Window[i].Height > height-windowBlocks {
+			spent += st.Window[i].Amount
+		}
+	}
+	return spent
+}
+
+// buildContext fills the action context the pure package evaluates.
+//
+// The caller of the check is the agent whose statute applies; the origin
+// caller is the account that signed the transaction. A statute that demands
+// a direct user call therefore refuses a crossing that was relayed by
+// another realm, and an origin lock refuses a crossing whose claimed agent
+// is not the signer.
+func buildContext(
+	targetRealm string,
+	agentAddr address,
+	funcName string,
+	recipient address,
+	amount int64,
+	vaultBalanceBefore int64,
+	argsSummary string,
+) core.ActionContext {
+	origin := unsafe.OriginCaller()
+	if origin == "" {
+		// Without a transaction origin the agent is its own origin: the
+		// crossing cannot be attributed to somebody else.
+		origin = agentAddr
+	}
+	args := []string{}
+	if argsSummary != "" {
+		args = append(args, argsSummary)
+	}
+	return core.ActionContext{
+		RealmPath:          targetRealm,
+		FuncName:           funcName,
+		Caller:             agentAddr,
+		OriginCaller:       origin,
+		IsDirectUserCall:   origin == agentAddr,
+		CoinsSent:          0,
+		Recipient:          recipient,
+		Amount:             amount,
+		Args:               args,
+		BlockHeight:        currentHeight(),
+		VaultBalanceBefore: vaultBalanceBefore,
+	}
+}
+
+// callerRealm is the realm that asked for the check: the statute of that
+// realm and the agent applies.
+func callerRealm(cur realm) string {
+	path := cur.Previous().PkgPath()
+	if path == "" {
+		return defaultTargetRealm
+	}
+	return path
+}
+
+// currentHeight is the block height the evaluation runs at.
+func currentHeight() int64 {
+	if heightOverrideSet {
+		return heightOverride
+	}
+	return runtime.ChainHeight()
+}
+
+// writeReceipt appends a receipt to the ledger.
+func writeReceipt(
+	targetRealm string,
+	agentAddr address,
+	funcName string,
+	recipient address,
+	amount int64,
+	verdict string,
+	clause string,
+	code string,
+	reason string,
+	argsSummary string,
+) Receipt {
+	receiptSeq++
+	receipt := Receipt{
+		ID:          receiptSeq,
+		TargetRealm: targetRealm,
+		AgentAddr:   agentAddr.String(),
+		FuncName:    funcName,
+		Recipient:   recipient.String(),
+		Amount:      amount,
+		Verdict:     verdict,
+		Clause:      clause,
+		Code:        code,
+		Reason:      reason,
+		Height:      currentHeight(),
+		ArgsSummary: argsSummary,
+	}
+	receipts = append(receipts, receipt)
+	return receipt
+}
+
+// statuteKey is the key of the statute of one agent of one realm.
+func statuteKey(targetRealm string, agentAddr string) string {
+	return targetRealm + "/" + agentAddr
+}
+
+// ensureStatutes prepares the statute map.
+func ensureStatutes() {
+	if statutes == nil {
+		statutes = map[string]Statute{}
+	}
+}
+
+// ensureBreakers prepares the breaker map.
+func ensureBreakers() {
+	if breakers == nil {
+		breakers = map[string]Breaker{}
+	}
+}
+
+// statuteKeys returns the keys of every statute, in a stable order.
+func statuteKeys() []string {
+	keys := make([]string, 0, len(statutes))
+	for key := range statutes {
+		keys = append(keys, key)
+	}
+	for i := 0; i < len(keys); i++ {
+		for j := i + 1; j < len(keys); j++ {
+			if keys[j] < keys[i] {
+				keys[i], keys[j] = keys[j], keys[i]
+			}
+		}
+	}
+	return keys
+}
+
+// clauseCount counts every clause of every statute.
+func clauseCount() int {
+	count := 0
+	for _, st := range statutes {
+		count += len(st.Clauses)
+	}
+	return count
+}
+
+// hashSource is the SHA-256 of the Gno source a statute was registered with.
+func hashSource(source string) string {
+	sum := sha256.Sum256([]byte(source))
+	return hex.EncodeToString(sum[:])
+}
+
+// parseClauseKind maps a registered clause kind name onto the pure
+// package clause kind.
+func parseClauseKind(kind string) (core.ClauseKind, bool) {
+	switch normalizeName(kind) {
+	case "amountlimit", "maxsingleoutflow", "maxamount":
+		return core.ClauseKindAmountLimit, true
+	case "recipientallowlist", "allowlist":
+		return core.ClauseKindRecipientAllowlist, true
+	case "originlock":
+		return core.ClauseKindOriginLock, true
+	case "functionlock", "functionblocklist", "blockedfunctions":
+		return core.ClauseKindFunctionLock, true
+	case "windowcap", "windowratecap":
+		return core.ClauseKindWindowCap, true
+	case "reservefloor":
+		return core.ClauseKindReserveFloor, true
+	case "directuser", "directusercall":
+		return core.ClauseKindDirectUser, true
+	}
+	return core.ClauseKind(0), false
+}
+
+// normalizeName strips the punctuation and the case of a kind name.
+func normalizeName(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		if r >= 'A' && r <= 'Z' {
+			b.WriteRune(r + ('a' - 'A'))
+			continue
+		}
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// parseRecipients reads a comma separated list of recipient addresses.
+func parseRecipients(csv string) []address {
+	list := []address{}
+	for _, item := range parseList(csv) {
+		list = append(list, address(item))
+	}
+	return list
+}
+
+// parseList reads a comma separated list of names.
+func parseList(csv string) []string {
+	list := []string{}
+	for _, item := range strings.Split(csv, ",") {
+		trimmed := strings.TrimSpace(item)
+		if trimmed != "" {
+			list = append(list, trimmed)
+		}
+	}
+	return list
+}
+
+// writeClauseJSON writes one clause of a statute.
+func writeClauseJSON(b *strings.Builder, clause ClauseRecord) {
+	b.WriteString(`{"id":`)
+	b.WriteString(jsonString(clause.Spec.ID))
+	b.WriteString(`,"title":`)
+	b.WriteString(jsonString(clause.Title))
+	b.WriteString(`,"kind":`)
+	b.WriteString(jsonString(clause.Kind))
+	b.WriteString(`,"active":`)
+	b.WriteString(strconv.FormatBool(clause.Spec.Active))
+	b.WriteString(`,"requireDirect":`)
+	b.WriteString(strconv.FormatBool(clause.Spec.RequireDirect))
+	b.WriteString(`,"maxAmount":`)
+	b.WriteString(strconv.FormatInt(clause.Spec.MaxAmount, 10))
+	b.WriteString(`,"windowBlocks":`)
+	b.WriteString(strconv.FormatInt(clause.Spec.WindowBlocks, 10))
+	b.WriteString(`,"windowCap":`)
+	b.WriteString(strconv.FormatInt(clause.Spec.WindowCap, 10))
+	b.WriteString(`,"minReserveBps":`)
+	b.WriteString(strconv.FormatInt(clause.Spec.MinReserveBps, 10))
+	b.WriteString(`,"allowedRecipients":[`)
+	for i := range clause.Spec.AllowedRecipients {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(jsonString(clause.Spec.AllowedRecipients[i].String()))
+	}
+	b.WriteString(`],"blockedFuncs":[`)
+	for i := range clause.Spec.BlockedFuncs {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(jsonString(clause.Spec.BlockedFuncs[i]))
+	}
+	b.WriteString(`]}`)
+}
+
+// writeReceiptJSON writes one receipt of the ledger.
+func writeReceiptJSON(b *strings.Builder, receipt Receipt) {
+	b.WriteString(`{"id":`)
+	b.WriteString(jsonString(strconv.FormatInt(receipt.ID, 10)))
+	b.WriteString(`,"targetRealm":`)
+	b.WriteString(jsonString(receipt.TargetRealm))
+	b.WriteString(`,"agentAddr":`)
+	b.WriteString(jsonString(receipt.AgentAddr))
+	b.WriteString(`,"action":`)
+	b.WriteString(jsonString(receipt.FuncName))
+	b.WriteString(`,"amount":`)
+	b.WriteString(jsonString(strconv.FormatInt(receipt.Amount, 10)))
+	b.WriteString(`,"recipient":`)
+	b.WriteString(jsonString(receipt.Recipient))
+	b.WriteString(`,"verdict":`)
+	b.WriteString(jsonString(receipt.Verdict))
+	b.WriteString(`,"clause":`)
+	b.WriteString(jsonString(receipt.Clause))
+	b.WriteString(`,"code":`)
+	b.WriteString(jsonString(receipt.Code))
+	b.WriteString(`,"reason":`)
+	b.WriteString(jsonString(receipt.Reason))
+	b.WriteString(`,"height":`)
+	b.WriteString(strconv.FormatInt(receipt.Height, 10))
+	b.WriteString(`,"argsSummary":`)
+	b.WriteString(jsonString(receipt.ArgsSummary))
+	b.WriteString(`}`)
 }
 
 // jsonString renders a string as a JSON string literal.
@@ -497,8 +898,7 @@ func jsonString(text string) string {
 			b.WriteString(`\t`)
 		default:
 			if r < 0x20 {
-				b.WriteString(`\u00`)
-				const hex = "0123456789abcdef"
+				const hex = "[REDACTED]abcdef"
 				b.WriteByte(hex[(r>>4)&0xf])
 				b.WriteByte(hex[r&0xf])
 				continue

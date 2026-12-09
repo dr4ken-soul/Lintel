@@ -10,8 +10,25 @@ import { createServer } from 'node:http';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OnyxRpc, RpcError, RPC_CODE_EXEC_DISABLED, encodeData, decodeData } from '../scripts/lib/onyx-rpc.mjs';
-import { updateManifest } from '../scripts/lib/manifest.mjs';
+import {
+  OnyxRpc,
+  RpcError,
+  RPC_CODE_EXEC_DISABLED,
+  encodeData,
+  decodeData,
+  DEFAULT_RPC_URLS,
+  resolveRpcUrls,
+} from '../scripts/lib/onyx-rpc.mjs';
+import {
+  updateManifest,
+  recordDeployment,
+  packagePathsFor,
+  loadSeedPlan,
+  placeholderValues,
+  resolvePlaceholders,
+} from '../scripts/lib/manifest.mjs';
+
+const DEPLOYER = 'g1mockdeployeraddress0000000000000000000000';
 
 function startMockNode(handler) {
   return new Promise((resolvePromise) => {
@@ -48,6 +65,54 @@ test('encodeData and decodeData round-trip', () => {
   assert.equal(decodeData(null), '');
 });
 
+test('the RPC endpoint list keeps the official endpoint first and the BonyNode alternative second', () => {
+  assert.equal(DEFAULT_RPC_URLS.length, 2);
+  assert.match(DEFAULT_RPC_URLS[0], /rpc\.onyx\.testnets\.gno\.land/);
+  assert.match(DEFAULT_RPC_URLS[1], /bonynode\.online/);
+
+  const list = resolveRpcUrls({});
+  assert.deepEqual(list, DEFAULT_RPC_URLS);
+  assert.deepEqual(resolveRpcUrls({ rpcUrl: 'https://first.test' }).slice(0, 1), ['https://first.test']);
+});
+
+test('the package paths are derived from the deployer address', () => {
+  const paths = packagePathsFor(DEPLOYER);
+  assert.equal(paths.pure, `gno.land/p/${DEPLOYER}/lintel`);
+  assert.equal(paths.policy, `gno.land/r/${DEPLOYER}/lintel`);
+  assert.equal(paths.treasury, `gno.land/r/${DEPLOYER}/treasury`);
+  assert.equal(packagePathsFor(''), null);
+});
+
+test('the seed plan placeholders resolve to the deployer paths', async () => {
+  const values = placeholderValues({ DEPLOYER_ADDRESS: DEPLOYER });
+  assert.equal(values.POLICY_PKG, `gno.land/r/${DEPLOYER}/lintel`);
+  assert.equal(values.TREASURY_PKG, `gno.land/r/${DEPLOYER}/treasury`);
+  assert.equal(values.PURE_PKG, `gno.land/p/${DEPLOYER}/lintel`);
+  assert.equal(values.AGENT_ADDR, DEPLOYER);
+  assert.equal(
+    resolvePlaceholders('{POLICY_PKG}/{AGENT_ADDR}', values),
+    `gno.land/r/${DEPLOYER}/lintel/${DEPLOYER}`,
+  );
+  // an unknown placeholder is left alone rather than silently emptied
+  assert.equal(resolvePlaceholders('{NOPE}', values), '{NOPE}');
+
+  const dir = await mkdtemp(join(tmpdir(), 'lintel-plan-'));
+  const seedPath = join(dir, 'seed.json');
+  await writeFile(
+    seedPath,
+    JSON.stringify({
+      calls: [
+        { label: 'a', kind: 'statute', pkgpath: '{POLICY_PKG}', func: 'RegisterClause', args: ['{AGENT_ADDR}'] },
+      ],
+      queries: [{ label: 'q', pkgpath: '{POLICY_PKG}', expr: 'GetStatuteJSON()' }],
+    }),
+  );
+  const plan = await loadSeedPlan(seedPath, { DEPLOYER_ADDRESS: DEPLOYER });
+  assert.equal(plan.calls[0].pkgpath, `gno.land/r/${DEPLOYER}/lintel`);
+  assert.deepEqual(plan.calls[0].args, [DEPLOYER]);
+  assert.equal(plan.queries[0].pkgpath, `gno.land/r/${DEPLOYER}/lintel`);
+});
+
 test('status reports the node network', async () => {
   const node = await startMockNode(() => ({
     jsonrpc: '2.0',
@@ -81,18 +146,18 @@ test('vm/qfile, vm/qeval and vm/qrender return the decoded payload', async () =>
   });
   try {
     const rpc = new OnyxRpc({ rpcUrl: node.url });
-    const files = await rpc.qfile('gno.land/r/deployer/lintel');
+    const files = await rpc.qfile(`gno.land/r/${DEPLOYER}/lintel`);
     assert.match(files, /lintel\.gno/);
 
-    const value = await rpc.qeval('gno.land/r/deployer/lintel', 'GetStatsJSON()');
+    const value = await rpc.qeval(`gno.land/r/${DEPLOYER}/lintel`, 'GetStatsJSON()');
     assert.match(value, /GetStatsJSON\(\)/);
 
-    const rendered = await rpc.qrender('gno.land/r/deployer/lintel', '');
+    const rendered = await rpc.qrender(`gno.land/r/${DEPLOYER}/lintel`, '');
     assert.match(rendered, /Lintel/);
 
     // data must travel base64-encoded over JSON-RPC
     for (const request of seen) {
-      assert.notEqual(request.params.data, 'gno.land/r/deployer/lintel');
+      assert.notEqual(request.params.data, `gno.land/r/${DEPLOYER}/lintel`);
     }
   } finally {
     await node.close();
@@ -112,11 +177,11 @@ test('a node with rpc.allow_code_execution = false yields RPC_CODE_EXEC_DISABLED
   try {
     const rpc = new OnyxRpc({ rpcUrl: node.url });
     await assert.rejects(
-      () => rpc.qeval('gno.land/r/deployer/lintel', 'GetStatsJSON()'),
+      () => rpc.qeval(`gno.land/r/${DEPLOYER}/lintel`, 'GetStatsJSON()'),
       (err) => err instanceof RpcError && err.code === RPC_CODE_EXEC_DISABLED,
     );
     await assert.rejects(
-      () => rpc.qrender('gno.land/r/deployer/lintel', ''),
+      () => rpc.qrender(`gno.land/r/${DEPLOYER}/lintel`, ''),
       (err) => err instanceof RpcError && err.code === RPC_CODE_EXEC_DISABLED,
     );
   } finally {
@@ -133,9 +198,30 @@ test('a failed abci_query inside ResponseBase.Error is surfaced as RPC_QUERY_FAI
   try {
     const rpc = new OnyxRpc({ rpcUrl: node.url });
     await assert.rejects(
-      () => rpc.qfile('gno.land/r/deployer/missing'),
+      () => rpc.qfile('gno.land/r/g1missing/missing'),
       (err) => err instanceof RpcError && err.code === 'RPC_QUERY_FAILED',
     );
+  } finally {
+    await node.close();
+  }
+});
+
+test('the balance probe reads the ugnot balance of an account', async () => {
+  const node = await startMockNode((request) => ({
+    jsonrpc: '2.0',
+    id: request.id,
+    result: {
+      response: {
+        ResponseBase: {
+          Error: null,
+          Data: base64(JSON.stringify([{ denom: 'ugnot', amount: '123456' }])),
+        },
+      },
+    },
+  }));
+  try {
+    const rpc = new OnyxRpc({ rpcUrl: node.url });
+    assert.equal(await rpc.balance(DEPLOYER), 123456);
   } finally {
     await node.close();
   }
@@ -149,12 +235,30 @@ test('the manifest is written and records a blocked live check', async () => {
     seedPath,
     JSON.stringify({
       calls: [
-        { label: 'statute:a', kind: 'statute', pkgpath: 'gno.land/r/deployer/lintel', func: 'RegisterClause', args: ['a'] },
-        { label: 'receipt:allowed', kind: 'receipt-allowed', pkgpath: 'gno.land/r/deployer/lintel', func: 'CheckAndRecord', args: ['x'] },
-        { label: 'receipt:halted', kind: 'receipt-halted', pkgpath: 'gno.land/r/deployer/lintel', func: 'RecordRefusal', args: ['y'] },
+        {
+          label: 'statute:a',
+          kind: 'statute',
+          pkgpath: '{POLICY_PKG}',
+          func: 'RegisterClause',
+          args: ['a'],
+        },
+        {
+          label: 'receipt:allowed',
+          kind: 'receipt-allowed',
+          pkgpath: '{POLICY_PKG}',
+          func: 'CheckAndRecord',
+          args: ['x'],
+        },
+        {
+          label: 'receipt:halted',
+          kind: 'receipt-halted',
+          pkgpath: '{POLICY_PKG}',
+          func: 'CheckAndRecord',
+          args: ['y'],
+        },
       ],
       queries: [
-        { label: 'statutes', pkgpath: 'gno.land/r/deployer/lintel', expr: 'GetStatuteJSON()' },
+        { label: 'statutes', pkgpath: '{POLICY_PKG}', expr: 'GetStatuteJSON()' },
       ],
     }),
   );
@@ -173,12 +277,21 @@ test('the manifest is written and records a blocked live check', async () => {
       seedPath,
       rpcUrl: node.url,
       chainId: 'onyx-1',
-      deployerAddress: 'g1abc',
-      seedTxHashes: { 'statute:a': 'tx1', 'receipt:allowed': 'tx2', 'receipt:halted': 'tx3' },
+      deployerAddress: DEPLOYER,
+      seedTxHashes: {
+        'statute:a': { txHash: 'tx1', txHeight: '11', timestamp: '2026-01-01T00:00:00Z' },
+        'receipt:allowed': { txHash: 'tx2', txHeight: '12', timestamp: '2026-01-01T00:00:01Z' },
+        'receipt:halted': { txHash: 'tx3', txHeight: '13', timestamp: '2026-01-01T00:00:02Z' },
+      },
     });
     assert.equal(manifest.chainId, 'onyx-1');
-    assert.equal(manifest.deployerAddress, 'g1abc');
+    assert.equal(manifest.deployerAddress, DEPLOYER);
+    assert.equal(manifest.packages.policy.pkgPath, `gno.land/r/${DEPLOYER}/lintel`);
+    assert.equal(manifest.packages.treasury.pkgPath, `gno.land/r/${DEPLOYER}/treasury`);
+    assert.equal(manifest.packages.pure.pkgPath, `gno.land/p/${DEPLOYER}/lintel`);
     assert.equal(manifest.seed.statutes.length, 1);
+    assert.equal(manifest.seed.statutes[0].txHash, 'tx1');
+    assert.equal(manifest.seed.statutes[0].txHeight, '11');
     assert.equal(manifest.seed.receipts.allowed.txHash, 'tx2');
     assert.equal(manifest.seed.receipts.halted.txHash, 'tx3');
     assert.equal(manifest.verification.status, 'blocked');
@@ -189,4 +302,29 @@ test('the manifest is written and records a blocked live check', async () => {
   } finally {
     await node.close();
   }
+});
+
+test('the deployment record stores the transaction hashes, heights and paths', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'lintel-deploy-record-'));
+  const manifestPath = join(dir, 'deployment.onyx.json');
+  const { manifest } = await recordDeployment({
+    manifestPath,
+    deployerAddress: DEPLOYER,
+    chainId: 'onyx-1',
+    packages: {
+      pure: 'hashPure 101',
+      policy: 'hashPolicy 102',
+      treasury: 'hashTreasury 103',
+    },
+    deployedAt: '2026-01-01T00:00:00Z',
+  });
+  assert.equal(manifest.deployerAddress, DEPLOYER);
+  assert.equal(manifest.packages.pure.pkgPath, `gno.land/p/${DEPLOYER}/lintel`);
+  assert.equal(manifest.packages.pure.txHash, 'hashPure');
+  assert.equal(manifest.packages.pure.txHeight, '101');
+  assert.equal(manifest.packages.policy.txHash, 'hashPolicy');
+  assert.equal(manifest.packages.policy.txHeight, '102');
+  assert.equal(manifest.packages.treasury.txHash, 'hashTreasury');
+  assert.equal(manifest.packages.treasury.txHeight, '103');
+  assert.equal(manifest.deployedAt, '2026-01-01T00:00:00Z');
 });

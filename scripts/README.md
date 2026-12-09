@@ -7,7 +7,7 @@ Onyx testnet (`chain id onyx-1`).
 | --- | --- |
 | `deploy-onyx.sh` | Deploys the pure package, treasury realm and policy realm. |
 | `seed-onyx.sh` | Registers three statutes, produces one allowed and one halted receipt, writes the manifest. |
-| `verify-live.mjs` | Live checks: `status`, `vm/qfile`, `vm/qeval`, `vm/qrender`. |
+| `verify-live.mjs` | Strict live checks: `status`, `vm/qfile`, `vm/qfuncs`, `vm/qeval`, `vm/qrender` for every package, plus the statute sections and the receipt ledger. |
 | `manifest.mjs` | Manifest tooling: `init`, `show`, `update`. |
 | `check-secrets.sh` | Pre-commit guard: no secret, keybase or key material is tracked. |
 | `lib/onyx.sh` | Shared shell helpers (env loading, temp keybase, scrub, tx calls). |
@@ -62,17 +62,72 @@ in both transports, and the payload comes back base64 in
 node (`gno.land/r/gnoland/wugnot` returned its files, its `BalanceOf` value and
 its rendered page).
 
+The endpoint list is fixed: the official Onyx RPC first, the BonyNode
+alternative second (`GNO_RPC_URLS` may reorder it, `GNO_RPC_URL` prepends a
+single endpoint). The chain id is always `onyx-1`; the client refuses any other
+chain id.
+
+## Live verification
+
+`scripts/verify-live.mjs` is strict and comprehensive. For every deployed
+package — the pure package, the policy realm and the treasury realm — it runs:
+
+* `vm/qfile` — the package exposes its source files
+* `vm/qfuncs` — the package exposes its exported functions
+* `vm/qeval` — the package answers a read-only query
+* `vm/qrender` — a realm renders its page
+
+and then it asserts, against the policy realm:
+
+* `statute/§01/§02/§03` — the statute carries the three sections
+* `receipts/ALLOWED` — the ledger holds an allowed receipt
+* `receipts/HALTED` — the ledger holds a halted receipt
+
+The run exits `0` only when the overall result is `PASS`. A `FAIL` (something
+is wrong) and a `BLOCKED` (the node refuses code execution) both exit
+non-zero, so a verification can never be mistaken for a healthy deployment.
+
+The package paths come from the deployment manifest (or from `--pure-path`,
+`--policy-path`, `--treasury-path`, or `DEPLOYER_ADDRESS`), never from a
+literal namespace.
+
+### Verification never mutates the deployment manifest
+
+The committed deployment manifest `data/deployment.onyx.json` is read for the
+package paths and is never written to. The verification results are written to
+their own report file:
+
+```
+data/deployment.onyx.verify.json
+```
+
+Override it with `--report PATH` or `LINTEL_VERIFY_REPORT`.
+
+### Manifest truthfulness
+
+`data/deployment.onyx.json` only claims what actually happened:
+
+* `status` is `not-deployed` until the deployer address and the transaction
+  hash of every package are known, `partially-deployed` when some are, and
+  `deployed` when all three are
+* a package that was never broadcast carries a null transaction hash
+* every package entry has room for the real values: `pkgPath`, `txHash`,
+  `txHeight`, `deployedAt` and `sourceHash` (the sha256 of the source files)
+* the verification results are not stored in the deployment manifest
+
 ## Environment
 
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `GNO_RPC_URL` | `https://rpc.onyx.testnets.gno.land:443` | public Onyx RPC |
+| `GNO_RPC_URLS` | official, then BonyNode | ordered fallback list |
 | `GNO_CHAIN_ID` | `onyx-1` | |
 | `GNO_DEPLOYER_MNEMONIC` | — | required for deploy/seed, never committed |
 | `GNO_GAS_FEE` | `4000ugnot` | |
 | `GNO_GAS_WANTED` | `4000000` | |
 | `LINTEL_SEED_PLAN` | `data/seed/statutes.seed.json` | seed call list |
 | `LINTEL_MANIFEST` | `data/deployment.onyx.json` | manifest path |
+| `LINTEL_VERIFY_REPORT` | `data/deployment.onyx.verify.json` | verification report path |
 
 ## Code execution disabled
 
@@ -80,10 +135,11 @@ A node started with `rpc.allow_code_execution = false` refuses the queries that
 run code (`vm/qeval`, `vm/qeval_json`, `vm/qrender`, `.app/simulate`). That is a
 node policy rather than a broken deployment, so `verify-live.mjs` reports those
 checks as `BLOCKED` with the code `RPC_CODE_EXEC_DISABLED` and finishes with
-`overall: BLOCKED`; `vm/qfile` and `status` still run and still have to pass.
+`overall: BLOCKED`; `vm/qfile` and `vm/qfuncs` still run and still have to pass.
+`BLOCKED` is not `PASS`, so the process exits non-zero.
 
 ## Tests
 
 ```sh
-node --test test/scripts.test.mjs test/verify-live.e2e.test.mjs
+corepack pnpm@9.15.9 test:scripts
 ```

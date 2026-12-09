@@ -8,7 +8,7 @@ import { OnyxRpc } from '@/lib/gno/client';
 import { detectCodeExecutionDisabled } from '@/lib/onyx/live';
 
 export const metadata: Metadata = {
-  title: 'Integrate — four rungs to a live statute',
+  title: 'Integrate: four rungs to a live statute',
   description:
     'Import the package, register the clauses, scope the MCP session and verify the deployment on Onyx.',
 };
@@ -55,7 +55,7 @@ export default async function IntegratePage() {
       command:
         registerCommands.length > 0
           ? registerCommands.join('\n')
-          : '# no seed plan was readable here — register your clauses directly',
+          : '# no seed plan was readable here. Register your clauses directly.',
       detail:
         plan.seedCalls.length === 0
           ? 'The seed plan could not be read on this host, so no registration call is shown.'
@@ -96,15 +96,15 @@ export default async function IntegratePage() {
 
           <div className="mt-8 space-y-5 text-[14px] leading-relaxed text-[var(--color-ink2)]">
             <p>
-              <span className="ledger-mono text-[var(--color-ink)]">POST /api/compile</span> — turn an
+              <span className="ledger-mono text-[var(--color-ink)]">POST /api/compile</span>: turn an
               intent into clause JSON.
             </p>
             <p>
-              <span className="ledger-mono text-[var(--color-ink)]">POST /api/redteam</span> — generate
+              <span className="ledger-mono text-[var(--color-ink)]">POST /api/redteam</span>: generate
               adversarial crossing cases for a clause.
             </p>
             <p>
-              <span className="ledger-mono text-[var(--color-ink)]">POST /api/inspect</span> — simulate a
+              <span className="ledger-mono text-[var(--color-ink)]">POST /api/inspect</span>: simulate a
               crossing against the live realm.
             </p>
           </div>

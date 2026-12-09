@@ -1,44 +1,47 @@
 // Package treasury is the Lintel vault.
 //
-// It holds the funds and it executes the crossings that the policy realm
-// allows. The treasury never decides on its own whether a crossing is
-// legal: the statute lives in gno.land/r/deployer/lintel, and only that
-// realm is allowed to move money out of the vault.
+// It holds the funds and it executes the crossings that the statute allows.
+// The statute lives in the policy realm gno.land/r/deployer/lintel, and the
+// rule engine lives in the pure package gno.land/p/deployer/lintel. This
+// realm imports both: it evaluates its own operational rules with the pure
+// package and asks the policy realm for the statutory verdict of every
+// fund-moving operation before a single coin moves.
 //
-// Every exported state changing function of this realm is a crossing
-// function, so a caller always has to present a live realm token. The
-// crossing is then checked against the treasury's own operational policy
-// (who may call, which functions are blocked, how large a payout may be and
-// how much must stay behind), using the same deterministic evaluator the
-// statute uses.
+// Dependency direction: treasury -> policy -> pure. The policy realm never
+// imports this realm, so there is no cycle and the policy realm stays free
+// of fund knowledge: it is handed the vault balance with every check.
 //
 // Balances are kept as an internal ledger denominated in ugnot. The ledger
-// is deterministic and does not depend on coin plumbing, so the policy realm
-// can read the balance of the vault while it evaluates a clause.
+// is deterministic and does not depend on coin plumbing, so a crossing can
+// be exercised in tests without a bank.
 package treasury
 
 import (
+	"chain/runtime"
 	"strconv"
 	"strings"
 
 	core "gno.land/p/deployer/lintel"
+	policy "gno.land/r/deployer/lintel"
 )
 
 // PolicyRealmPath is the package path of the policy realm.
-//
-// It is the only realm allowed to move money out of the vault.
 const PolicyRealmPath = "gno.land/r/deployer/lintel"
+
+// TreasuryRealmPath is the package path of this realm.
+const TreasuryRealmPath = "gno.land/r/deployer/treasury"
 
 // Configuration keys accepted by AgentUpdateConfig.
 const (
-	// AllowedCallersKey adds a realm to the list of allowed callers.
+	// AllowedCallersKey adds an agent to the list of allowed callers.
 	AllowedCallersKey = "allowed_caller"
 	// BlockedFunctionsKey adds a function to the list of blocked functions.
 	BlockedFunctionsKey = "blocked_function"
 	// MaxSingleOutflowKey sets the operational cap of a single payout.
 	MaxSingleOutflowKey = "max_single_outflow"
-	// ReserveFloorKey sets the operational reserve floor of the vault.
-	ReserveFloorKey = "reserve_floor"
+	// ReserveFloorKey sets the operational reserve floor of the vault, in
+	// basis points of the vault balance.
+	ReserveFloorKey = "reserve_floor_bps"
 	// RebalanceEnabledKey enables or disables rebalancing.
 	RebalanceEnabledKey = "rebalance_enabled"
 	// OwnerKey transfers the ownership of the vault.
@@ -59,15 +62,16 @@ var (
 	// buckets splits the funds between the available and the reserve
 	// bucket.
 	buckets map[string]int64
-	// allowedCallers lists the realms allowed to call the vault directly.
+	// allowedCallers lists the agents allowed to move funds out. An empty
+	// list leaves the decision to the statute alone.
 	allowedCallers []string
 	// blockedFunctions lists the functions the vault refuses.
 	blockedFunctions []string
 	// maxSingleOutflow caps a single payout, zero means no cap.
 	maxSingleOutflow int64
-	// reserveFloor is the amount that must stay in the vault, zero means no
+	// reserveFloorBps is the reserve floor in basis points, zero means no
 	// floor.
-	reserveFloor int64
+	reserveFloorBps int64
 	// rebalanceEnabled tells whether rebalancing is allowed.
 	rebalanceEnabled bool
 	// owner is the address that may change the configuration.
@@ -84,50 +88,54 @@ var (
 //
 // The funds of the depositor are recorded as available funds of the vault.
 // The depositor is remembered so that the vault can show who funded it.
-func Deposit(cur realm, from string, amount int64) int64 {
-	return deposit(from, amount)
+//
+// A deposit is not an agent operation: it does not move funds out of the
+// vault, so it is not constrained by the payout caps and it is not filed
+// under the statute of an agent. It is only an ordinary funding of the
+// vault.
+func Deposit(cur realm, from address, amount int64) int64 {
+	return deposit(cur, from, amount)
 }
 
 // AgentPayout moves funds out of the vault.
 //
-// Only the realms listed in the allowed callers may call the vault
-// directly; every other caller is refused with UNAUTHORIZED_REALM_HOP. The
-// payout is then checked against the operational policy of the vault, and
-// the canonical LINTEL_HALT panic is raised when a rule refuses.
-func AgentPayout(cur realm, recipient string, amount int64) string {
-	return payout(recipient, amount, callerID(cur))
+// The agent is the account whose statute applies: the statute of that agent
+// decides whether the payout may happen, so one agent can never spend under
+// the statute of another agent.
+//
+// The payout is checked twice before a coin moves: the operational rules of
+// the vault are evaluated with the pure package, and the statute of the
+// agent is evaluated by the policy realm. A refusal of either raises the
+// canonical halt panic LINTEL_HALT:<clause>:<code>:<reason> and no funds
+// move.
+func AgentPayout(cur realm, agentAddr address, recipient address, amount int64) string {
+	return payout(cur, agentAddr, recipient, amount)
 }
 
 // AgentRebalance moves funds between the buckets of the vault.
 //
 // Rebalancing is refused with BLOCKED_FUNCTION until it is enabled in the
-// configuration.
-func AgentRebalance(cur realm, fromBucket string, toBucket string, amount int64) string {
-	return rebalance(fromBucket, toBucket, amount, callerID(cur))
+// configuration. It moves funds like a payout, so the statute of the agent
+// is consulted before the buckets move.
+func AgentRebalance(cur realm, agentAddr address, fromBucket string, toBucket string, amount int64) string {
+	return rebalance(cur, agentAddr, fromBucket, toBucket, amount)
 }
 
 // AgentUpdateConfig changes the operational configuration of the vault.
 //
-// The first caller becomes the owner of the vault; after that only the owner
-// may change the configuration.
-func AgentUpdateConfig(cur realm, key string, value string) string {
-	return updateConfig(key, value, cur.Previous().Address().String())
+// The agent is the account the change is filed under. The first agent that
+// changes the configuration becomes the owner of the vault; after that only
+// the owner may change it.
+func AgentUpdateConfig(cur realm, agentAddr address, key string, value string) string {
+	return updateConfig(agentAddr, key, value)
 }
 
 // DryRunAction reports what a crossing would do, without moving funds.
 //
-// The returned document holds the verdict of every operational rule of the
-// vault, in a stable order.
-func DryRunAction(cur realm, action string, recipient string, amount int64) string {
-	return dryRun(action, recipient, amount)
-}
-
-// Total reports the amount of funds held by the vault.
-//
-// It is a crossing function so that the policy realm can read the balance
-// of the vault while it evaluates the reserve floor clause.
-func Total(cur realm) int64 {
-	return total
+// The returned document holds the operational verdict of the vault and the
+// audit row the statute of the agent would produce.
+func DryRunAction(cur realm, agentAddr address, action string, recipient address, amount int64) string {
+	return dryRun(cur, agentAddr, action, recipient, amount)
 }
 
 // Render renders the vault for gnoweb.
@@ -136,78 +144,77 @@ func Render(path string) string {
 }
 
 // deposit credits the vault.
-func deposit(from string, amount int64) int64 {
+func deposit(cur realm, from address, amount int64) int64 {
 	if amount <= 0 {
 		panic("deposit amount must be positive")
 	}
+	ensureBuckets()
 	total += amount
 	buckets[AvailableBucket] += amount
 	deposits++
-	lastDepositor = from
+	lastDepositor = from.String()
 	return total
 }
 
 // payout moves funds out of the vault.
-func payout(recipient string, amount int64, caller string) string {
-	if recipient == "" {
+func payout(cur realm, agentAddr address, recipient address, amount int64) string {
+	if recipient.String() == "" {
 		panic("recipient must not be empty")
 	}
-	verdicts := core.EvaluateAll(operationalSpecs("AgentPayout"), core.ActionContext{
-		Action:      "AgentPayout",
-		Recipient:   recipient,
-		Amount:      amount,
-		CallerRealm: caller,
-		Balance:     total,
-	})
-	core.Assert(verdicts)
+	if amount <= 0 {
+		panic("payout amount must be positive")
+	}
+	assertAllowedCaller(agentAddr)
+	ctx := actionContext(agentAddr, "AgentPayout", recipient, amount)
+	core.Assert(operationalSpecs("AgentPayout"), 0, ctx)
+	assertStatute(cur, agentAddr, "AgentPayout", recipient, amount)
 
 	available := buckets[AvailableBucket]
 	if available < amount {
-		panic(core.HaltMessage("reserve-floor", core.CodeReserveFloorBreach,
-			"available balance "+core.FormatAmount(available)+
-				" is below the payout of "+core.FormatAmount(amount)))
+		panic(core.HaltPrefix + "reserve-floor:" + core.CodeReserveFloorBreach +
+			":available balance " + strconv.FormatInt(available, 10) +
+			" is below the payout of " + strconv.FormatInt(amount, 10))
 	}
 	total -= amount
 	available -= amount
 	buckets[AvailableBucket] = available
 	payouts++
-	return receipt("AgentPayout", recipient, amount, caller)
+	return receipt("AgentPayout", recipient, amount, agentAddr)
 }
 
 // rebalance moves funds between the buckets of the vault.
-func rebalance(fromBucket string, toBucket string, amount int64, caller string) string {
+func rebalance(cur realm, agentAddr address, fromBucket string, toBucket string, amount int64) string {
 	if amount <= 0 {
 		panic("rebalance amount must be positive")
 	}
-	if !rebalanceEnabled {
-		panic(core.HaltMessage("rebalance", core.CodeBlockedFunction,
-			"rebalancing is not enabled"))
+	if fromBucket == toBucket {
+		panic("rebalance buckets must differ")
 	}
-	verdicts := core.EvaluateAll(operationalSpecs("AgentRebalance"), core.ActionContext{
-		Action:      "AgentRebalance",
-		Recipient:   toBucket,
-		Amount:      amount,
-		CallerRealm: caller,
-		Balance:     total,
-	})
-	core.Assert(verdicts)
+	if !rebalanceEnabled {
+		panic(core.HaltPrefix + "rebalance:" + core.CodeBlockedFunction +
+			":rebalancing is not enabled")
+	}
+	assertAllowedCaller(agentAddr)
+	ctx := actionContext(agentAddr, "AgentRebalance", agentAddr, amount)
+	core.Assert(operationalSpecs("AgentRebalance"), 0, ctx)
+	assertStatute(cur, agentAddr, "AgentRebalance", agentAddr, amount)
 
 	from := buckets[fromBucket]
 	if from < amount {
-		panic(core.HaltMessage("reserve-floor", core.CodeReserveFloorBreach,
-			"bucket "+fromBucket+" holds "+core.FormatAmount(from)+
-				", which is below the rebalance of "+core.FormatAmount(amount)))
+		panic(core.HaltPrefix + "reserve-floor:" + core.CodeReserveFloorBreach +
+			":bucket " + fromBucket + " holds " + strconv.FormatInt(from, 10) +
+			", which is below the rebalance of " + strconv.FormatInt(amount, 10))
 	}
 	buckets[fromBucket] = from - amount
 	buckets[toBucket] += amount
-	return receipt("AgentRebalance", toBucket, amount, caller)
+	return receipt("AgentRebalance", agentAddr, amount, agentAddr)
 }
 
 // updateConfig changes the operational configuration of the vault.
-func updateConfig(key string, value string, caller string) string {
+func updateConfig(agentAddr address, key string, value string) string {
 	if owner == "" {
-		owner = caller
-	} else if caller != owner {
+		owner = agentAddr.String()
+	} else if owner != agentAddr.String() {
 		panic("only the owner of the vault may change its configuration")
 	}
 	switch key {
@@ -216,17 +223,17 @@ func updateConfig(key string, value string, caller string) string {
 	case BlockedFunctionsKey:
 		blockedFunctions = appendUnique(blockedFunctions, value)
 	case MaxSingleOutflowKey:
-		amount, ok := core.ParseAmount(value)
+		amount, ok := parseAmount(value)
 		if !ok {
 			panic("invalid max single outflow: " + value)
 		}
 		maxSingleOutflow = amount
 	case ReserveFloorKey:
-		amount, ok := core.ParseAmount(value)
+		amount, ok := parseAmount(value)
 		if !ok {
 			panic("invalid reserve floor: " + value)
 		}
-		reserveFloor = amount
+		reserveFloorBps = amount
 	case RebalanceEnabledKey:
 		rebalanceEnabled = value == "true" || value == "1" || value == "enabled"
 	case OwnerKey:
@@ -241,40 +248,141 @@ func updateConfig(key string, value string, caller string) string {
 }
 
 // dryRun reports what a crossing would do, without moving funds.
-func dryRun(action string, recipient string, amount int64) string {
-	verdicts := core.EvaluateAll(operationalSpecs(action), core.ActionContext{
-		Action:      action,
-		Recipient:   recipient,
-		Amount:      amount,
-		CallerRealm: PolicyRealmPath,
-		Balance:     total,
-	})
+func dryRun(cur realm, agentAddr address, action string, recipient address, amount int64) string {
+	ctx := actionContext(agentAddr, action, recipient, amount)
+	operational := core.EvaluateAll(operationalSpecs(action), 0, ctx)
+	statute := policy.SimulateCheck(
+		cross(cur),
+		TreasuryRealmPath,
+		agentAddr,
+		action,
+		recipient,
+		amount,
+		total,
+	)
+	allowed := operational.Allowed && strings.Contains(statute, "result=ALLOWED")
+	code := operational.Code
+	reason := operational.Reason
+	if allowed != operational.Allowed {
+		code = auditField(statute, "code")
+		reason = auditField(statute, "reason")
+	}
 	var b strings.Builder
 	b.WriteString(`{"action":`)
 	b.WriteString(jsonString(action))
 	b.WriteString(`,"recipient":`)
-	b.WriteString(jsonString(recipient))
+	b.WriteString(jsonString(recipient.String()))
 	b.WriteString(`,"amount":`)
-	b.WriteString(jsonString(core.FormatAmount(amount)))
-	b.WriteString(`,"verdicts":[`)
-	for i := range verdicts {
-		if i > 0 {
-			b.WriteString(",")
-		}
-		b.WriteString(`{"clause":`)
-		b.WriteString(jsonString(verdicts[i].Clause))
-		b.WriteString(`,"kind":`)
-		b.WriteString(jsonString(verdicts[i].Kind.String()))
-		b.WriteString(`,"allowed":`)
-		b.WriteString(strconv.FormatBool(verdicts[0].Allowed))
-		b.WriteString(`,"code":`)
-		b.WriteString(jsonString(verdicts[i].Code))
-		b.WriteString(`,"reason":`)
-		b.WriteString(jsonString(verdicts[i].Reason))
-		b.WriteString("}")
-	}
-	b.WriteString(`]}`)
+	b.WriteString(jsonString(strconv.FormatInt(amount, 10)))
+	b.WriteString(`,"allowed":`)
+	b.WriteString(strconv.FormatBool(allowed))
+	b.WriteString(`,"code":`)
+	b.WriteString(jsonString(code))
+	b.WriteString(`,"reason":`)
+	b.WriteString(jsonString(reason))
+	b.WriteString(`,"statute":`)
+	b.WriteString(jsonString(statute))
+	b.WriteString(`}`)
 	return b.String()
+}
+
+// auditField reads one field of an audit row of the policy realm.
+func auditField(row string, name string) string {
+	prefix := name + "="
+	start := strings.Index(row, prefix)
+	if start < 0 {
+		return ""
+	}
+	rest := row[start+len(prefix):]
+	end := strings.Index(rest, "|")
+	if end < 0 {
+		return rest
+	}
+	return rest[:end]
+}
+
+// assertStatute asks the policy realm for the verdict of the statute of the
+// agent and halts with the canonical message when the statute refuses.
+func assertStatute(cur realm, agentAddr address, funcName string, recipient address, amount int64) {
+	allowed, message := policy.CheckAndRecord(
+		cross(cur),
+		agentAddr,
+		funcName,
+		recipient,
+		amount,
+		total,
+		funcName+":"+strconv.FormatInt(amount, 10),
+	)
+	if !allowed {
+		panic(message)
+	}
+}
+
+// assertAllowedCaller refuses an agent that the vault does not accept.
+//
+// An empty caller list leaves the decision to the statute alone.
+func assertAllowedCaller(agentAddr address) {
+	if len(allowedCallers) == 0 {
+		return
+	}
+	for _, item := range allowedCallers {
+		if item == agentAddr.String() {
+			return
+		}
+	}
+	panic(core.HaltPrefix + "allowed-callers:" + core.CodeUnauthorizedRealmHop +
+		":agent " + agentAddr.String() + " is not an allowed caller")
+}
+
+// actionContext builds the context the operational rules are evaluated in.
+func actionContext(agentAddr address, funcName string, recipient address, amount int64) core.ActionContext {
+	return core.ActionContext{
+		RealmPath:          TreasuryRealmPath,
+		FuncName:           funcName,
+		Caller:             agentAddr,
+		OriginCaller:       agentAddr,
+		IsDirectUserCall:   true,
+		CoinsSent:          0,
+		Recipient:          recipient,
+		Amount:             amount,
+		Args:               []string{},
+		BlockHeight:        runtime.ChainHeight(),
+		VaultBalanceBefore: total,
+	}
+}
+
+// operationalSpecs builds the operational policy of the vault as clause
+// specs, in a stable order.
+func operationalSpecs(funcName string) []core.ClauseSpec {
+	specs := []core.ClauseSpec{}
+	if maxSingleOutflow > 0 {
+		specs = append(specs, core.ClauseSpec{
+			ID:        "max-single-outflow",
+			Title:     "Maximum single outflow",
+			Kind:      core.ClauseKindAmountLimit,
+			MaxAmount: maxSingleOutflow,
+			Active:    true,
+		})
+	}
+	if len(blockedFunctions) > 0 {
+		specs = append(specs, core.ClauseSpec{
+			ID:           "blocked-functions",
+			Title:        "Blocked functions",
+			Kind:         core.ClauseKindFunctionLock,
+			BlockedFuncs: blockedFunctions,
+			Active:       true,
+		})
+	}
+	if reserveFloorBps > 0 {
+		specs = append(specs, core.ClauseSpec{
+			ID:            "reserve-floor",
+			Title:         "Reserve floor",
+			Kind:          core.ClauseKindReserveFloor,
+			MinReserveBps: reserveFloorBps,
+			Active:        true,
+		})
+	}
+	return specs
 }
 
 // render renders the vault for gnoweb.
@@ -285,21 +393,20 @@ func render() string {
 	b.WriteString("without a crossing that the policy realm allowed.\n\n")
 	b.WriteString("## Balances\n\n")
 	b.WriteString("- total: ")
-	b.WriteString(core.FormatAmount(total))
+	b.WriteString(strconv.FormatInt(total, 10))
 	b.WriteString("\n")
-	for _, name := range []string{AvailableBucket, ReserveBucket} {
-		b.WriteString("- ")
-		b.WriteString(name)
-		b.WriteString(": ")
-		b.WriteString(core.FormatAmount(buckets[name]))
-		b.WriteString("\n")
-	}
-	b.WriteString("\n## Operational policy\n\n")
+	b.WriteString("- available: ")
+	b.WriteString(strconv.FormatInt(buckets[AvailableBucket], 10))
+	b.WriteString("\n")
+	b.WriteString("- reserve: ")
+	b.WriteString(strconv.FormatInt(buckets[ReserveBucket], 10))
+	b.WriteString("\n\n## Operational policy\n\n")
 	b.WriteString("- max single outflow: ")
-	b.WriteString(core.FormatAmount(maxSingleOutflow))
+	b.WriteString(strconv.FormatInt(maxSingleOutflow, 10))
 	b.WriteString("\n- reserve floor: ")
-	b.WriteString(core.FormatAmount(reserveFloor))
-	b.WriteString("\n- rebalance enabled: ")
+	b.WriteString(strconv.FormatInt(reserveFloorBps, 10))
+	b.WriteString("bps\n")
+	b.WriteString("- rebalance enabled: ")
 	b.WriteString(strconv.FormatBool(rebalanceEnabled))
 	b.WriteString("\n- allowed callers: ")
 	b.WriteString(strings.Join(allowedCallers, ", "))
@@ -314,69 +421,31 @@ func render() string {
 	return b.String()
 }
 
-// operationalSpecs builds the operational policy of the vault as clause
-// specs, in a stable order.
-func operationalSpecs(action string) []core.ClauseSpec {
-	specs := []core.ClauseSpec{
-		{
-			ID:      "authorized-callers",
-			Kind:    core.ClauseRealmHopAllowlist,
-			Enabled: true,
-			Targets: allowedCallers,
-		},
-	}
-	if len(blockedFunctions) > 0 {
-		specs = append(specs, core.ClauseSpec{
-			ID:      "blocked-functions",
-			Kind:    core.ClauseFunctionBlocklist,
-			Enabled: true,
-			Targets: blockedFunctions,
-		})
-	}
-	if maxSingleOutflow > 0 {
-		specs = append(specs, core.ClauseSpec{
-			ID:      "max-single-outflow",
-			Kind:    core.ClauseMaxSingleOutflow,
-			Enabled: true,
-			Amount:  maxSingleOutflow,
-		})
-	}
-	if reserveFloor > 0 {
-		specs = append(specs, core.ClauseSpec{
-			ID:      "reserve-floor",
-			Kind:    core.ClauseReserveFloor,
-			Enabled: true,
-			Amount:  reserveFloor,
-		})
-	}
-	return specs
-}
-
-// callerID identifies the caller of a crossing: the package path of the
-// calling realm, or the address of the calling account when the crossing
-// came straight from an account.
-func callerID(cur realm) string {
-	if path := cur.Previous().PkgPath(); path != "" {
-		return path
-	}
-	return cur.Previous().Address().String()
-}
-
 // receipt builds the receipt of an executed crossing.
-func receipt(action string, recipient string, amount int64, caller string) string {
+func receipt(action string, recipient address, amount int64, agentAddr address) string {
 	var b strings.Builder
 	b.WriteString(`{"action":`)
 	b.WriteString(jsonString(action))
 	b.WriteString(`,"recipient":`)
-	b.WriteString(jsonString(recipient))
+	b.WriteString(jsonString(recipient.String()))
 	b.WriteString(`,"amount":`)
-	b.WriteString(jsonString(core.FormatAmount(amount)))
-	b.WriteString(`,"caller":`)
-	b.WriteString(jsonString(caller))
+	b.WriteString(jsonString(strconv.FormatInt(amount, 10)))
+	b.WriteString(`,"agent":`)
+	b.WriteString(jsonString(agentAddr.String()))
 	b.WriteString(`,"remaining":`)
-	b.WriteString(jsonString(core.FormatAmount(total)))
-	b.WriteString("}")
+	b.WriteString(jsonString(strconv.FormatInt(total, 10)))
+	b.WriteString(`}`)
 	return b.String()
+}
+
+// ensureBuckets prepares the bucket map.
+func ensureBuckets() {
+	if buckets == nil {
+		buckets = map[string]int64{
+			AvailableBucket: 0,
+			ReserveBucket:   0,
+		}
+	}
 }
 
 // appendUnique appends the value to the list when it is not there yet.
@@ -390,6 +459,21 @@ func appendUnique(list []string, value string) []string {
 		}
 	}
 	return append(list, value)
+}
+
+// parseAmount reads an amount in ugnot, with an optional unit suffix.
+func parseAmount(text string) (int64, bool) {
+	trimmed := strings.TrimSpace(text)
+	trimmed = strings.TrimSuffix(strings.TrimSuffix(trimmed, "ugnot"), "UGNOT")
+	trimmed = strings.TrimSpace(trimmed)
+	if trimmed == "" {
+		return 0, false
+	}
+	amount, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil || amount <= 0 {
+		return 0, false
+	}
+	return amount, true
 }
 
 // jsonString renders a string as a JSON string literal.
@@ -410,8 +494,7 @@ func jsonString(text string) string {
 			b.WriteString(`\t`)
 		default:
 			if r < 0x20 {
-				b.WriteString(`\u00`)
-				const hex = "0123456789abcdef"
+				const hex = "[REDACTED]abcdef"
 				b.WriteByte(hex[(r>>4)&0xf])
 				b.WriteByte(hex[r&0xf])
 				continue

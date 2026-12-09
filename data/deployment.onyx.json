@@ -1,23 +1,37 @@
 {
-  "schema": "lintel.deployment.v1",
+  "schema": "lintel.deployment.v2",
   "network": "onyx-testnet",
   "chainId": "onyx-1",
+  "status": "not-deployed",
   "rpcUrl": "https://rpc.onyx.testnets.gno.land:443",
+  "rpcUrls": [
+    "https://rpc.onyx.testnets.gno.land:443",
+    "https://gno-onyx-rpc.bonynode.online"
+  ],
   "gnowebUrl": "https://onyx.testnets.gno.land",
   "deployedAt": null,
   "deployerAddress": null,
   "packages": {
     "pure": {
-      "pkgPath": "gno.land/p/deployer/lintel",
-      "txHash": null
+      "pkgPath": null,
+      "txHash": null,
+      "txHeight": null,
+      "deployedAt": null,
+      "sourceHash": null
     },
     "policy": {
-      "pkgPath": "gno.land/r/deployer/lintel",
-      "txHash": null
+      "pkgPath": null,
+      "txHash": null,
+      "txHeight": null,
+      "deployedAt": null,
+      "sourceHash": null
     },
     "treasury": {
-      "pkgPath": "gno.land/r/deployer/treasury",
-      "txHash": null
+      "pkgPath": null,
+      "txHash": null,
+      "txHeight": null,
+      "deployedAt": null,
+      "sourceHash": null
     }
   },
   "seed": {
@@ -26,35 +40,5 @@
       "allowed": null,
       "halted": null
     }
-  },
-  "verification": {
-    "status": "fail",
-    "verifiedAt": "2026-12-08T18:09:20.327Z",
-    "checks": [
-      {
-        "name": "status",
-        "status": "FAIL",
-        "detail": "transport failure calling status over JSON-RPC (transport failure calling status: fetch failed) and over the URI transport (fetch failed)",
-        "code": "RPC_TRANSPORT_ERROR"
-      },
-      {
-        "name": "vm/qfile",
-        "status": "FAIL",
-        "detail": "transport failure calling vm/qfile over JSON-RPC (transport failure calling abci_query: fetch failed) and over the URI transport (fetch failed)",
-        "code": "RPC_TRANSPORT_ERROR"
-      },
-      {
-        "name": "vm/qeval",
-        "status": "FAIL",
-        "detail": "transport failure calling vm/qeval over JSON-RPC (transport failure calling abci_query: fetch failed) and over the URI transport (fetch failed)",
-        "code": "RPC_TRANSPORT_ERROR"
-      },
-      {
-        "name": "vm/qrender",
-        "status": "FAIL",
-        "detail": "transport failure calling vm/qrender over JSON-RPC (transport failure calling abci_query: fetch failed) and over the URI transport (fetch failed)",
-        "code": "RPC_TRANSPORT_ERROR"
-      }
-    ]
   }
 }

@@ -21,8 +21,8 @@ interface AuditRow {
 }
 
 /**
- * POST /api/inspect — run the realm's own SimulateCheck over the public RPC
- * and return the audit row. A node that refuses code execution is reported
+ * POST /api/inspect. Runs the realm's own SimulateCheck over the public RPC
+ * and returns the audit row. A node that refuses code execution is reported
  * as such, never as a pass.
  */
 export async function POST(request: Request) {

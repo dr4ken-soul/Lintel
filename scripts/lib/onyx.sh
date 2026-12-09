@@ -5,6 +5,10 @@
 #   * secrets are never printed (mnemonic literal + seed/mnemonic lines are scrubbed)
 #   * the deployer keybase is always a throwaway directory outside the repo
 #   * the throwaway keybase is removed on exit, including on failure or interrupt
+#   * the on-chain package paths are derived from the resolved deployer address,
+#     never from a literal namespace ("deployer")
+#   * the RPC endpoint is chosen from an ordered fallback list, the chain id
+#     stays onyx-1
 #
 # Source this file; do not execute it.
 
@@ -13,6 +17,27 @@ set -euo pipefail
 LINTEL_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LINTEL_ROOT="$(cd "$LINTEL_LIB_DIR/../.." && pwd)"
 export LINTEL_ROOT
+
+# Approved gas / deposit envelope. The values are the documented Onyx values
+# for a package deploy and for a realm call; the ranges below are the approved
+# bounds an operator may move inside. A value outside a range is refused
+# before anything is signed.
+LINTEL_DEPLOY_GAS_FEE_DEFAULT="5000ugnot"
+LINTEL_DEPLOY_GAS_WANTED_DEFAULT="5000000"
+LINTEL_CALL_GAS_FEE_DEFAULT="2000ugnot"
+LINTEL_CALL_GAS_WANTED_DEFAULT="2000000"
+LINTEL_MAX_DEPOSIT_DEFAULT="1000000ugnot"
+
+LINTEL_GAS_FEE_MIN="1000ugnot"
+LINTEL_GAS_FEE_MAX="100000ugnot"
+LINTEL_GAS_WANTED_MIN="500000"
+LINTEL_GAS_WANTED_MAX="20000000"
+LINTEL_MAX_DEPOSIT_MIN="0ugnot"
+LINTEL_MAX_DEPOSIT_MAX="10000000ugnot"
+
+# The official Onyx RPC first, the BonyNode alternative second.
+LINTEL_RPC_URLS_DEFAULT="https://rpc.onyx.testnets.gno.land:443 https://gno-onyx-rpc.bonynode.online"
+LINTEL_CHAIN_ID_DEFAULT="onyx-1"
 
 log() { printf '[lintel] %s\n' "$*" >&2; }
 
@@ -104,6 +129,139 @@ import_deployer_key() {
   log "deployer address: $DEPLOYER_ADDRESS"
 }
 
+# The deployer address that owns the deployed namespaces.
+# GNO_DEPLOYER_ADDRESS wins when it is set explicitly, otherwise the address
+# recovered from the mnemonic into the temporary keybase is used.
+resolve_deployer_address() {
+  if [ -n "${GNO_DEPLOYER_ADDRESS:-}" ]; then
+    DEPLOYER_ADDRESS="$GNO_DEPLOYER_ADDRESS"
+  fi
+  [ -n "${DEPLOYER_ADDRESS:-}" ] ||
+    die "no deployer address resolved (import the key first or set GNO_DEPLOYER_ADDRESS)"
+  case "$DEPLOYER_ADDRESS" in
+    g1[a-z0-9]*) ;;
+    *) die "the deployer address is not a g1 address: $DEPLOYER_ADDRESS" ;;
+  esac
+  export DEPLOYER_ADDRESS
+  log "deployer address: $DEPLOYER_ADDRESS"
+}
+
+# On-chain package paths, derived from the resolved deployer address.
+pure_pkg_path() { printf 'gno.land/p/%s/lintel\n' "$DEPLOYER_ADDRESS"; }
+policy_pkg_path() { printf 'gno.land/r/%s/lintel\n' "$DEPLOYER_ADDRESS"; }
+treasury_pkg_path() { printf 'gno.land/r/%s/treasury\n' "$DEPLOYER_ADDRESS"; }
+
+# The ordered RPC fallback list. GNO_RPC_URL (when set) is tried first, then
+# GNO_RPC_URLS, then the default list. The chain id never changes.
+rpc_url_candidates() {
+  local -a urls=()
+  local u
+  if [ -n "${GNO_RPC_URL:-}" ]; then
+    urls+=("$GNO_RPC_URL")
+  fi
+  for u in ${GNO_RPC_URLS:-$LINTEL_RPC_URLS_DEFAULT}; do
+    [ -n "$u" ] || continue
+    urls+=("$u")
+  done
+  ((${#urls[@]} > 0)) || urls=($LINTEL_RPC_URLS_DEFAULT)
+  printf '%s\n' "${urls[@]}"
+}
+
+# The approved Onyx endpoints: the official node first, the BonyNode
+# alternative second. Only a deployment that was broadcast to one of these
+# endpoints may be recorded in the committed deployment manifest.
+approved_rpc_urls() {
+  printf '%s\n' $LINTEL_RPC_URLS_DEFAULT
+}
+
+# True when the given endpoint is one of the approved Onyx endpoints.
+is_approved_rpc_url() {
+  local url="${1:-}" approved
+  [ -n "$url" ] || return 1
+  while IFS= read -r approved; do
+    [ -n "$approved" ] || continue
+    [ "$approved" = "$url" ] && return 0
+  done < <(approved_rpc_urls)
+  return 1
+}
+
+# The RPC endpoint used for signing and broadcasting. The first candidate is
+# used unless a caller overrides it; the fallback list is used by the reader
+# side (scripts/lib/onyx-rpc.mjs) and by the funded check below.
+select_rpc_url() {
+  if [ -n "${GNO_RPC_URL:-}" ]; then
+    printf '%s\n' "$GNO_RPC_URL"
+    return 0
+  fi
+  rpc_url_candidates | head -1
+}
+
+# Check that the deployer account holds funds on the selected RPC endpoint.
+# A transport failure is fatal: a deployment without a funded account cannot
+# succeed and the script must not pretend otherwise.
+check_deployer_funded() {
+  [ "${LINTEL_SKIP_BALANCE_CHECK:-0}" = "1" ] && {
+    log "balance check skipped (LINTEL_SKIP_BALANCE_CHECK=1)"
+    return 0
+  }
+  require_cmd node "Node.js 18+ is required"
+  local rpc addr
+  rpc="$(select_rpc_url)"
+  addr="$DEPLOYER_ADDRESS"
+  local balance
+  balance="$(node "$LINTEL_LIB_DIR/onyx-rpc.mjs" --balance --address "$addr" --rpc-url "$rpc" 2>&1)" || {
+    scrub "$balance" >&2
+    die "could not read the balance of $addr from $rpc"
+  }
+  case "$balance" in
+    ''|*[!0-9]*) die "the balance of $addr could not be read from $rpc: $balance" ;;
+  esac
+  [ "$balance" -gt 0 ] || die "the deployer account $addr holds no funds on $rpc"
+  log "deployer balance: ${balance}ugnot"
+}
+
+# Validate a gas fee / gas wanted / max deposit against the approved ranges.
+validate_gas_fee() {
+  local fee="$1"
+  case "$fee" in
+    *ugnot) ;;
+    *) die "gas fee must be given in ugnot, got: $fee" ;;
+  esac
+  local amount="${fee%ugnot}"
+  case "$amount" in
+    ''|*[!0-9]*) die "gas fee is not a number: $fee" ;;
+  esac
+  if [ "$amount" -lt "${LINTEL_GAS_FEE_MIN%ugnot}" ] || [ "$amount" -gt "${LINTEL_GAS_FEE_MAX%ugnot}" ]; then
+    die "gas fee $fee is outside the approved range ${LINTEL_GAS_FEE_MIN}..${LINTEL_GAS_FEE_MAX}"
+  fi
+}
+
+validate_gas_wanted() {
+  local wanted="$1"
+  case "$wanted" in
+    ''|*[!0-9]*) die "gas wanted is not a number: $wanted" ;;
+  esac
+  if [ "$wanted" -lt "$LINTEL_GAS_WANTED_MIN" ] || [ "$wanted" -gt "$LINTEL_GAS_WANTED_MAX" ]; then
+    die "gas wanted $wanted is outside the approved range ${LINTEL_GAS_WANTED_MIN}..${LINTEL_GAS_WANTED_MAX}"
+  fi
+}
+
+validate_max_deposit() {
+  local deposit="$1"
+  case "$deposit" in
+    *ugnot) ;;
+    '') return 0 ;;
+    *) die "max deposit must be given in ugnot, got: $deposit" ;;
+  esac
+  local amount="${deposit%ugnot}"
+  case "$amount" in
+    ''|*[!0-9]*) die "max deposit is not a number: $deposit" ;;
+  esac
+  if [ "$amount" -lt "${LINTEL_MAX_DEPOSIT_MIN%ugnot}" ] || [ "$amount" -gt "${LINTEL_MAX_DEPOSIT_MAX%ugnot}" ]; then
+    die "max deposit $deposit is outside the approved range ${LINTEL_MAX_DEPOSIT_MIN}..${LINTEL_MAX_DEPOSIT_MAX}"
+  fi
+}
+
 # Detect whether this gnokey build accepts the -broadcast flag.
 gnokey_supports_broadcast() {
   gnokey maketx addpkg --help 2>&1 | grep -q -- '-broadcast' && return 0
@@ -111,18 +269,81 @@ gnokey_supports_broadcast() {
   return 1
 }
 
-# Deploy one package directory. Prints the broadcast output (scrubbed).
+# Find a package directory by the shape of its module path, so the layout of
+# the source tree does not have to mirror the namespace.
+# $1: root directory, $2: one of pure|policy|treasury
+find_package_dir() {
+  local root="$1" kind="$2" pattern
+  case "$kind" in
+    pure) pattern='^gno\.land/p/[^/]+/lintel$' ;;
+    policy) pattern='^gno\.land/r/[^/]+/lintel$' ;;
+    treasury) pattern='^gno\.land/r/[^/]+/treasury$' ;;
+    *) die "find_package_dir: unknown kind $kind" ;;
+  esac
+  local mod file dir
+  while IFS= read -r file; do
+    mod="$(sed -n 's/^[[:space:]]*module[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$file" | head -1)"
+    [ -n "$mod" ] || continue
+    if printf '%s' "$mod" | grep -Eq "$pattern"; then
+      dir="$(dirname "$file")"
+      printf '%s\n' "$dir"
+      return 0
+    fi
+  done < <(find "$root" -name gnomod.toml -type f 2>/dev/null | sort)
+  return 1
+}
+
+# Stage a package directory for deployment: the module path and every
+# cross-package import are rewritten to the resolved deployer namespaces, so
+# the uploaded package lives under gno.land/{p,r}/<deployer>/... and imports
+# its siblings by those same paths.
+# $1: source directory, $2: target package path
+stage_package_dir() {
+  local src="$1" target="$2"
+  local dest="$LINTEL_STAGE_DIR/$(basename "$src")"
+  rm -rf -- "$dest"
+  mkdir -p "$dest"
+  cp -R "$src/." "$dest/"
+
+  local addr="$DEPLOYER_ADDRESS"
+  local file
+  while IFS= read -r file; do
+    sed -i \
+      -e "s#gno\.land/p/[^/\"]\{1,\}/lintel#gno.land/p/$addr/lintel#g" \
+      -e "s#gno\.land/r/[^/\"]\{1,\}/lintel#gno.land/r/$addr/lintel#g" \
+      -e "s#gno\.land/r/[^/\"]\{1,\}/treasury#gno.land/r/$addr/treasury#g" \
+      "$file"
+  done < <(find "$dest" -type f \( -name '*.gno' -o -name 'gnomod.toml' -o -name 'gno.mod' \))
+
+  # The module path of the staged package is the target path.
+  local modfile="$dest/gnomod.toml"
+  if [ -f "$modfile" ]; then
+    sed -i -E "s#^[[:space:]]*module[[:space:]]*=[[:space:]]*\"[^\"]*\"#module = \"$target\"#" "$modfile"
+  fi
+  printf '%s\n' "$dest"
+}
+
+# Deploy one package directory. Prints "<tx hash> <height> <timestamp>" on stdout.
+# The broadcast output itself is scrubbed and never echoed raw.
 deploy_package() {
   local pkgpath="$1" pkgdir="$2"
   [ -n "$pkgpath" ] || die "deploy_package: empty pkgpath"
   [ -d "$pkgdir" ] || die "package directory not found: $pkgdir"
 
+  local fee="${GNO_DEPLOY_GAS_FEE:-$LINTEL_DEPLOY_GAS_FEE_DEFAULT}"
+  local wanted="${GNO_DEPLOY_GAS_WANTED:-$LINTEL_DEPLOY_GAS_WANTED_DEFAULT}"
+  local deposit="${GNO_MAX_DEPOSIT:-$LINTEL_MAX_DEPOSIT_DEFAULT}"
+  validate_gas_fee "$fee"
+  validate_gas_wanted "$wanted"
+  validate_max_deposit "$deposit"
+
   local -a args=(
     maketx addpkg
     -pkgpath "$pkgpath"
     -pkgdir "$pkgdir"
-    -gas-fee "${GNO_GAS_FEE:-4000ugnot}"
-    -gas-wanted "${GNO_GAS_WANTED:-4000000}"
+    -gas-fee "$fee"
+    -gas-wanted "$wanted"
+    -max-deposit "$deposit"
     -chainid "$GNO_CHAIN_ID"
     -remote "$GNO_RPC_URL"
     --home "$KEYBASE_DIR"
@@ -138,24 +359,35 @@ deploy_package() {
   out="$(gnokey "${args[@]}" </dev/null 2>&1)" || rc=$?
   scrub "$out" >&2
   [ "${rc:-0}" -eq 0 ] || die "addpkg failed for $pkgpath (exit ${rc:-0})"
-  printf '%s\n' "$out" | grep -E '^TX HASH:' | awk '{print $NF}'
-  return 0
+  local hash height
+  hash="$(printf '%s\n' "$out" | grep -E '^TX HASH:' | awk '{print $NF}' | tail -1)"
+  height="$(printf '%s\n' "$out" | grep -E '^HEIGHT:' | awk '{print $NF}' | tail -1)"
+  [ -n "$hash" ] || die "addpkg for $pkgpath did not report a transaction hash"
+  printf '%s %s %s\n' "$hash" "${height:-}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 
-# Call an exported realm function. Prints the broadcast output (scrubbed).
+# Call an exported realm function. Prints "<tx hash> <height>" on stdout.
 call_realm() {
   local pkgpath="$1" func="$2"
   shift 2
+  local fee="${GNO_CALL_GAS_FEE:-$LINTEL_CALL_GAS_FEE_DEFAULT}"
+  local wanted="${GNO_CALL_GAS_WANTED:-$LINTEL_CALL_GAS_WANTED_DEFAULT}"
+  local deposit="${GNO_CALL_MAX_DEPOSIT:-0ugnot}"
+  validate_gas_fee "$fee"
+  validate_gas_wanted "$wanted"
+  validate_max_deposit "$deposit"
+
   local -a args=(
     maketx call
     -pkgpath "$pkgpath"
     -func "$func"
-    -gas-fee "${GNO_GAS_FEE:-4000ugnot}"
-    -gas-wanted "${GNO_GAS_WANTED:-4000000}"
+    -gas-fee "$fee"
+    -gas-wanted "$wanted"
     -chainid "$GNO_CHAIN_ID"
     -remote "$GNO_RPC_URL"
     --home "$KEYBASE_DIR"
   )
+  [ -n "$deposit" ] && [ "$deposit" != "0ugnot" ] && args+=(-max-deposit "$deposit")
   local a
   for a in "$@"; do
     args+=(-args "$a")
@@ -169,6 +401,9 @@ call_realm() {
   out="$(gnokey "${args[@]}" </dev/null 2>&1)" || rc=$?
   scrub "$out" >&2
   [ "${rc:-0}" -eq 0 ] || die "call $pkgpath.$func failed (exit ${rc:-0})"
-  printf '%s\n' "$out" | grep -E '^TX HASH:' | awk '{print $NF}'
-  return 0
+  local hash height
+  hash="$(printf '%s\n' "$out" | grep -E '^TX HASH:' | awk '{print $NF}' | tail -1)"
+  height="$(printf '%s\n' "$out" | grep -E '^HEIGHT:' | awk '{print $NF}' | tail -1)"
+  [ -n "$hash" ] || die "call $pkgpath.$func did not report a transaction hash"
+  printf '%s %s\n' "$hash" "${height:-}"
 }

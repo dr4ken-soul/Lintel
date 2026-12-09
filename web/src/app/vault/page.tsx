@@ -8,7 +8,7 @@ import { OnyxRpc } from '@/lib/gno/client';
 import { readNodeStatus, readPolicyRealm, readTreasuryTelemetry } from '@/lib/onyx/live';
 
 export const metadata: Metadata = {
-  title: 'Vault — the customs crossing ledger',
+  title: 'Vault: the customs crossing ledger',
   description: 'Live view of the Onyx policy realm: armed clauses, crossing receipts and realm stats.',
 };
 
@@ -49,14 +49,14 @@ export default async function VaultPage() {
     source: 'realm',
     frames: [
       { id: 'crossing', label: 'Crossing', detail: receipt.action || 'unknown action' },
-      { id: 'recipient', label: 'Recipient', detail: receipt.recipient || '—', mono: true },
-      { id: 'amount', label: 'Amount', detail: receipt.amount || '—', mono: true },
+      { id: 'recipient', label: 'Recipient', detail: receipt.recipient || 'not available', mono: true },
+      { id: 'amount', label: 'Amount', detail: receipt.amount || 'not available', mono: true },
       { id: 'clause', label: 'Clause', detail: receipt.clause || 'unfiled', mono: true },
     ],
     verdict: receipt.verdict,
     verdictCode: receipt.verdict === 'HALTED' ? receipt.clause : undefined,
     reason: receipt.reason,
-    height: receipt.height,
+    height: receipt.height ?? undefined,
   }));
   const live = node.state === 'live';
   const codeExecutionDisabled = policyErrors.some((message) => /allow_code_execution/i.test(message));
@@ -68,9 +68,9 @@ export default async function VaultPage() {
       <div className="mt-8 grid gap-6 md:grid-cols-4">
         {[
           { label: 'Node', value: live ? 'Onyx live' : 'Unreachable' },
-          { label: 'Block height', value: node.blockHeight ? String(node.blockHeight) : '—' },
-          { label: 'Checks', value: stats ? String(stats.checks) : '—' },
-          { label: 'Halted', value: stats ? String(stats.halted) : '—' },
+          { label: 'Block height', value: node.blockHeight ? String(node.blockHeight) : 'not available' },
+          { label: 'Checks', value: stats ? String(stats.checks) : 'not available' },
+          { label: 'Halted', value: stats ? String(stats.halted) : 'not available' },
         ].map((item) => (
           <div key={item.label} className="sheet px-5 py-4">
             <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
@@ -131,27 +131,27 @@ export default async function VaultPage() {
                   Total
                 </dt>
                 <dd className="ledger-mono mt-1">
-                  {treasury.totalUgnot === null ? '—' : `${treasury.totalUgnot}ugnot`}
+                  {treasury.totalUgnot === null ? 'not available' : `${treasury.totalUgnot}ugnot`}
                 </dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Available
                 </dt>
-                <dd className="ledger-mono mt-1">{treasury.availableUgnot || '—'}</dd>
+                <dd className="ledger-mono mt-1">{treasury.availableUgnot || 'not available'}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Reserve
                 </dt>
-                <dd className="ledger-mono mt-1">{treasury.reserveUgnot || '—'}</dd>
+                <dd className="ledger-mono mt-1">{treasury.reserveUgnot || 'not available'}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Deposits
                 </dt>
                 <dd className="ledger-mono mt-1">
-                  {treasury.deposits === null ? '—' : String(treasury.deposits)}
+                  {treasury.deposits === null ? 'not available' : String(treasury.deposits)}
                 </dd>
               </div>
               <div>
@@ -159,27 +159,27 @@ export default async function VaultPage() {
                   Payouts
                 </dt>
                 <dd className="ledger-mono mt-1">
-                  {treasury.payouts === null ? '—' : String(treasury.payouts)}
+                  {treasury.payouts === null ? 'not available' : String(treasury.payouts)}
                 </dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Max outflow
                 </dt>
-                <dd className="ledger-mono mt-1">{treasury.maxSingleOutflow || '—'}</dd>
+                <dd className="ledger-mono mt-1">{treasury.maxSingleOutflow || 'not available'}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Reserve floor
                 </dt>
-                <dd className="ledger-mono mt-1">{treasury.reserveFloor || '—'}</dd>
+                <dd className="ledger-mono mt-1">{treasury.reserveFloor || 'not available'}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Allowed callers
                 </dt>
                 <dd className="ledger-mono mt-1">
-                  {treasury.allowedCallers.length > 0 ? treasury.allowedCallers.join(', ') : '—'}
+                  {treasury.allowedCallers.length > 0 ? treasury.allowedCallers.join(', ') : 'not available'}
                 </dd>
               </div>
               <div>
@@ -187,7 +187,7 @@ export default async function VaultPage() {
                   Blocked functions
                 </dt>
                 <dd className="ledger-mono mt-1">
-                  {treasury.blockedFunctions.length > 0 ? treasury.blockedFunctions.join(', ') : '—'}
+                  {treasury.blockedFunctions.length > 0 ? treasury.blockedFunctions.join(', ') : 'not available'}
                 </dd>
               </div>
             </dl>
@@ -206,40 +206,40 @@ export default async function VaultPage() {
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Checks
                 </dt>
-                <dd className="ledger-mono mt-1">{stats ? String(stats.checks) : '—'}</dd>
+                <dd className="ledger-mono mt-1">{stats ? String(stats.checks) : 'not available'}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Allowed
                 </dt>
-                <dd className="ledger-mono mt-1">{stats ? String(stats.allowed) : '—'}</dd>
+                <dd className="ledger-mono mt-1">{stats ? String(stats.allowed) : 'not available'}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Halted
                 </dt>
-                <dd className="ledger-mono mt-1">{stats ? String(stats.halted) : '—'}</dd>
+                <dd className="ledger-mono mt-1">{stats ? String(stats.halted) : 'not available'}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Window
                 </dt>
                 <dd className="ledger-mono mt-1">
-                  {stats && stats.windowSeconds ? `${stats.windowSeconds}s` : '—'}
+                  {stats && stats.windowSeconds ? `${stats.windowSeconds}s` : 'not available'}
                 </dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Breaker
                 </dt>
-                <dd className="ledger-mono mt-1">{stats ? (stats.breakerTripped ? 'tripped' : 'closed') : '—'}</dd>
+                <dd className="ledger-mono mt-1">{stats ? (stats.breakerTripped ? 'tripped' : 'closed') : 'not available'}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Armed clauses
                 </dt>
                 <dd className="ledger-mono mt-1">
-                  {policy ? String(policy.statutes.filter((clause) => clause.enabled).length) : '—'}
+                  {policy ? String(policy.statutes.filter((clause) => clause.enabled).length) : 'not available'}
                 </dd>
               </div>
             </dl>
@@ -253,9 +253,9 @@ export default async function VaultPage() {
 
       <section className="mt-16" aria-labelledby="ledger-heading">
         <div className="flex flex-wrap items-baseline justify-between gap-4">
-          <h1 id="ledger-heading" className="font-display text-[clamp(28px,4vw,44px)] tracking-[-0.05em]">
+          <h2 id="ledger-heading" className="font-display text-[clamp(28px,4vw,44px)] tracking-[-0.05em]">
             Customs Crossing Ledger
-          </h1>
+          </h2>
           <p className="ledger-mono text-[var(--color-ink2)]">{plan.policyPackage}</p>
         </div>
         <p className="mt-3 max-w-[62ch] text-[15px] leading-relaxed text-[var(--color-ink2)]">
@@ -266,7 +266,7 @@ export default async function VaultPage() {
 
         <div className="mt-4 grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
           <CrossingLedger
-            receipts={receipts}
+            receipts={receipts.map((receipt) => ({ ...receipt, height: receipt.height ?? 0 }))}
             emptyMessage={
               codeExecutionDisabled
                 ? 'This node refuses realm code execution, so no receipts could be read.'

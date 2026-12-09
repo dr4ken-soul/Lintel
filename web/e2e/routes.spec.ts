@@ -25,6 +25,7 @@ test('the home page states the approved value proposition', async ({ page }) => 
 test('the vault renders the customs crossing ledger', async ({ page }) => {
   await page.goto('/vault');
   await expect(page.getByRole('heading', { name: 'Customs Crossing Ledger' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 });
 
 test('a statute route renders the living statute sheet', async ({ page }) => {

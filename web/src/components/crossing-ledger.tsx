@@ -28,15 +28,15 @@ export function CrossingLedger({ receipts, emptyMessage = 'No crossing has been 
       ) : (
         receipts.map((receipt, index) => (
           <article key={`${receipt.id}-${index}`} className="ledger-row" data-testid="ledger-row" data-verdict={receipt.verdict}>
-            <span className="ledger-mono text-[var(--color-ink2)]">{receipt.height || '—'}</span>
+            <span className="ledger-mono text-[var(--color-ink2)]">{receipt.height || 'not available'}</span>
             <span>
               <span className="block text-[14px] font-medium">{receipt.action || 'unknown action'}</span>
               {receipt.clause ? (
                 <span className="ledger-mono block text-[var(--color-ink2)]">{receipt.clause}</span>
               ) : null}
             </span>
-            <span className="ledger-mono">{receipt.recipient || '—'}</span>
-            <span className="ledger-mono">{receipt.amount || '—'}</span>
+            <span className="ledger-mono">{receipt.recipient || 'not available'}</span>
+            <span className="ledger-mono">{receipt.amount || 'not available'}</span>
             <span className="text-right">
               <span className={receipt.verdict === 'ALLOWED' ? 'stamp stamp-allowed' : 'stamp stamp-halted'}>
                 {receipt.verdict}

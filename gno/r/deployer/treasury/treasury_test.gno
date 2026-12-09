@@ -5,6 +5,30 @@ import (
 	"testing"
 
 	core "gno.land/p/deployer/lintel"
+	policy "gno.land/r/deployer/lintel"
+)
+
+const (
+	// Every test uses its own agent address: the statute of the policy
+	// realm is global state and is keyed by agent, so a distinct agent
+	// keeps the tests apart.
+	capAgent      = address("g1capagent")
+	allowAgent    = address("g1allowagent")
+	blockAgent    = address("g1blockagent")
+	outflowAgent  = address("g1outflowagent")
+	reserveAgent  = address("g1reserveagent")
+	callerAgent   = address("g1calleragent")
+	rebalanceAg   = address("g1rebalanceagent")
+	rebalanceIns  = address("g1rebalanceinsufficient")
+	dryRunAgent   = address("g1dryrunagent")
+	dryRunAllowAg = address("g1dryrunallowed")
+	plainAgent    = address("g1plainagent")
+	testAgent     = address("g1testagent")
+	emptyRecipAg  = address("g1emptyrecipientagent")
+	amountAgent   = address("g1amountagent")
+
+	testPayee  = address("g1payee")
+	testIntrud = address("g1intruder")
 )
 
 // reset clears the state of the vault so every test starts from the same
@@ -15,10 +39,10 @@ func reset() {
 		AvailableBucket: 0,
 		ReserveBucket:   0,
 	}
-	allowedCallers = []string{PolicyRealmPath}
-	blockedFunctions = []string{}
+	allowedCallers = nil
+	blockedFunctions = nil
 	maxSingleOutflow = 0
-	reserveFloor = 0
+	reserveFloorBps = 0
 	rebalanceEnabled = false
 	owner = ""
 	lastDepositor = ""
@@ -26,12 +50,33 @@ func reset() {
 	deposits = 0
 }
 
-func TestDeposit(t *testing.T) {
+// registerStatute registers a clause of the statute of the test agent in the
+// policy realm.
+func registerStatute(cur realm, agent address, id string, kind string, maxAmount int64, recipients string, blocked string) string {
+	return policy.RegisterClause(
+		cross(cur),
+		TreasuryRealmPath,
+		agent,
+		id,
+		"Clause "+id,
+		kind,
+		maxAmount,
+		0,
+		0,
+		0,
+		recipients,
+		blocked,
+		false,
+		"source of "+id,
+	)
+}
+
+func TestDepositCreditsTheVault(cur realm, t *testing.T) {
 	reset()
-	if got := deposit("g1depositor", 5000); got != 5000 {
+	if got := deposit(cur, testAgent, 5000); got != 5000 {
 		t.Fatalf("total after deposit: %d != 5000", got)
 	}
-	if got := deposit("g1depositor", 1000); got != 6000 {
+	if got := deposit(cur, testAgent, 1000); got != 6000 {
 		t.Fatalf("total after second deposit: %d != 6000", got)
 	}
 	if buckets[AvailableBucket] != 6000 {
@@ -40,30 +85,33 @@ func TestDeposit(t *testing.T) {
 	if deposits != 2 {
 		t.Fatalf("deposits: %d != 2", deposits)
 	}
-	if lastDepositor != "g1depositor" {
+	if lastDepositor != testAgent.String() {
 		t.Fatalf("last depositor: %q", lastDepositor)
 	}
 }
 
-func TestDepositRejectsNonPositive(t *testing.T) {
+func TestDepositRejectsNonPositive(cur realm, t *testing.T) {
 	reset()
-	if _, ok := capturePanic(func() { deposit("g1x", 0) }); !ok {
+	if _, ok := capturePanic(func() { deposit(cur, testAgent, 0) }); !ok {
 		t.Fatal("expected a panic")
 	}
-	if _, ok := capturePanic(func() { deposit("g1x", -1) }); !ok {
+	if _, ok := capturePanic(func() { deposit(cur, testAgent, -1) }); !ok {
 		t.Fatal("expected a panic")
+	}
+	if total != 0 {
+		t.Fatalf("funds moved despite the refusal: %d", total)
 	}
 }
 
-func TestAgentPayoutMovesFunds(t *testing.T) {
+func TestAgentPayoutMovesFunds(cur realm, t *testing.T) {
 	reset()
-	deposit("g1depositor", 5000)
-	receipt := payout("g1recipient", 1200, PolicyRealmPath)
-	if !strings.Contains(receipt, "g1recipient") {
-		t.Fatalf("receipt does not name the recipient: %q", receipt)
+	deposit(cur, plainAgent, 5000)
+	receipt := payout(cur, plainAgent, testPayee, 1200)
+	if !strings.Contains(receipt, testPayee.String()) {
+		t.Fatalf("the receipt does not name the recipient: %q", receipt)
 	}
-	if !strings.Contains(receipt, "1200ugnot") {
-		t.Fatalf("receipt does not carry the amount: %q", receipt)
+	if !strings.Contains(receipt, "1200") {
+		t.Fatalf("the receipt does not carry the amount: %q", receipt)
 	}
 	if total != 3800 {
 		t.Fatalf("total after payout: %d != 3800", total)
@@ -76,29 +124,60 @@ func TestAgentPayoutMovesFunds(t *testing.T) {
 	}
 }
 
-func TestAgentPayoutRefusesUnauthorizedCaller(t *testing.T) {
+func TestAgentPayoutIsCheckedAgainstTheStatute(cur realm, t *testing.T) {
 	reset()
-	deposit("g1depositor", 5000)
-	message, ok := capturePanic(func() { payout("g1recipient", 100, "gno.land/r/evil") })
+	registerStatute(cur, capAgent, "cap", "AmountLimit", 1000, "", "")
+	deposit(cur, capAgent, 5000)
+	message, ok := capturePanic(func() { payout(cur, capAgent, testPayee, 2000) })
 	if !ok {
 		t.Fatal("expected a panic")
 	}
-	if !strings.Contains(message, core.CodeUnauthorizedRealmHop) {
-		t.Fatalf("unexpected message: %q", message)
+	want := core.HaltPrefix + "cap:" + core.CodeMaxSingleOutflowExceeded + ":"
+	if !strings.HasPrefix(message, want) {
+		t.Fatalf("halt message %q does not start with %q", message, want)
 	}
-	if !strings.HasPrefix(message, core.HaltPrefix) {
-		t.Fatalf("message is not a canonical halt: %q", message)
+	if total != 5000 {
+		t.Fatalf("funds moved despite the refusal: %d != 5000", total)
+	}
+	if payouts != 0 {
+		t.Fatalf("the refusal was counted as a payout: %d", payouts)
+	}
+}
+
+func TestAgentPayoutIsCheckedAgainstTheRecipientAllowlist(cur realm, t *testing.T) {
+	reset()
+	registerStatute(cur, allowAgent, "allow", "RecipientAllowlist", 0, testPayee.String(), "")
+	deposit(cur, allowAgent, 5000)
+	message, ok := capturePanic(func() { payout(cur, allowAgent, testIntrud, 100) })
+	if !ok {
+		t.Fatal("expected a panic")
+	}
+	if !strings.Contains(message, core.CodeUnlistedRecipient) {
+		t.Fatalf("unexpected message: %q", message)
 	}
 	if total != 5000 {
 		t.Fatalf("funds moved despite the refusal: %d != 5000", total)
 	}
 }
 
-func TestAgentPayoutRefusesOversizedPayout(t *testing.T) {
+func TestAgentPayoutIsCheckedAgainstTheBlockedFunctions(cur realm, t *testing.T) {
 	reset()
-	deposit("g1depositor", 5000)
-	updateConfig(MaxSingleOutflowKey, "1000ugnot", "g1owner")
-	message, ok := capturePanic(func() { payout("g1recipient", 2000, PolicyRealmPath) })
+	registerStatute(cur, blockAgent, "block", "FunctionLock", 0, "", "AgentPayout")
+	deposit(cur, blockAgent, 5000)
+	message, ok := capturePanic(func() { payout(cur, blockAgent, testPayee, 100) })
+	if !ok {
+		t.Fatal("expected a panic")
+	}
+	if !strings.Contains(message, core.CodeBlockedFunction) {
+		t.Fatalf("unexpected message: %q", message)
+	}
+}
+
+func TestAgentPayoutRefusesOversizedPayout(cur realm, t *testing.T) {
+	reset()
+	deposit(cur, outflowAgent, 5000)
+	updateConfig(outflowAgent, MaxSingleOutflowKey, "1000ugnot")
+	message, ok := capturePanic(func() { payout(cur, outflowAgent, testPayee, 2000) })
 	if !ok {
 		t.Fatal("expected a panic")
 	}
@@ -107,11 +186,11 @@ func TestAgentPayoutRefusesOversizedPayout(t *testing.T) {
 	}
 }
 
-func TestAgentPayoutRefusesReserveFloorBreach(t *testing.T) {
+func TestAgentPayoutRefusesReserveFloorBreach(cur realm, t *testing.T) {
 	reset()
-	deposit("g1depositor", 5000)
-	updateConfig(ReserveFloorKey, "4000ugnot", "g1owner")
-	message, ok := capturePanic(func() { payout("g1recipient", 2000, PolicyRealmPath) })
+	deposit(cur, reserveAgent, 5000)
+	updateConfig(reserveAgent, ReserveFloorKey, "8000")
+	message, ok := capturePanic(func() { payout(cur, reserveAgent, testPayee, 2000) })
 	if !ok {
 		t.Fatal("expected a panic")
 	}
@@ -123,40 +202,54 @@ func TestAgentPayoutRefusesReserveFloorBreach(t *testing.T) {
 	}
 }
 
-func TestAgentPayoutRefusesBlockedFunction(t *testing.T) {
+func TestAgentPayoutRefusesAnUnknownCaller(cur realm, t *testing.T) {
 	reset()
-	deposit("g1depositor", 5000)
-	updateConfig(BlockedFunctionsKey, "AgentPayout", "g1owner")
-	message, ok := capturePanic(func() { payout("g1recipient", 100, PolicyRealmPath) })
+	deposit(cur, callerAgent, 5000)
+	updateConfig(callerAgent, AllowedCallersKey, "g1trusted")
+	message, ok := capturePanic(func() { payout(cur, callerAgent, testPayee, 100) })
+	if !ok {
+		t.Fatal("expected a panic")
+	}
+	if !strings.Contains(message, core.CodeUnauthorizedRealmHop) {
+		t.Fatalf("unexpected message: %q", message)
+	}
+	if !strings.HasPrefix(message, core.HaltPrefix) {
+		t.Fatalf("the message is not a canonical halt: %q", message)
+	}
+}
+
+func TestAgentPayoutRefusesEmptyRecipient(cur realm, t *testing.T) {
+	reset()
+	deposit(cur, emptyRecipAg, 5000)
+	if _, ok := capturePanic(func() { payout(cur, emptyRecipAg, address(""), 100) }); !ok {
+		t.Fatal("expected a panic")
+	}
+}
+
+func TestAgentPayoutRefusesNonPositiveAmount(cur realm, t *testing.T) {
+	reset()
+	deposit(cur, amountAgent, 5000)
+	if _, ok := capturePanic(func() { payout(cur, amountAgent, testPayee, 0) }); !ok {
+		t.Fatal("expected a panic")
+	}
+	if _, ok := capturePanic(func() { payout(cur, amountAgent, testPayee, -1) }); !ok {
+		t.Fatal("expected a panic")
+	}
+}
+
+func TestAgentRebalance(cur realm, t *testing.T) {
+	reset()
+	deposit(cur, rebalanceAg, 5000)
+	message, ok := capturePanic(func() { rebalance(cur, rebalanceAg, AvailableBucket, ReserveBucket, 1000) })
 	if !ok {
 		t.Fatal("expected a panic")
 	}
 	if !strings.Contains(message, core.CodeBlockedFunction) {
 		t.Fatalf("unexpected message: %q", message)
 	}
-}
 
-func TestAgentPayoutRefusesEmptyRecipient(t *testing.T) {
-	reset()
-	deposit("g1depositor", 5000)
-	if _, ok := capturePanic(func() { payout("", 100, PolicyRealmPath) }); !ok {
-		t.Fatal("expected a panic")
-	}
-}
-
-func TestAgentRebalance(t *testing.T) {
-	reset()
-	deposit("g1depositor", 5000)
-	message, ok := capturePanic(func() { rebalance(AvailableBucket, ReserveBucket, 1000, PolicyRealmPath) })
-	if !ok {
-		t.Fatal("expected a panic")
-	}
-	if !strings.Contains(message, core.CodeBlockedFunction) {
-		t.Fatalf("unexpected message: %q", message)
-	}
-
-	updateConfig(RebalanceEnabledKey, "true", "g1owner")
-	rebalance(AvailableBucket, ReserveBucket, 1000, PolicyRealmPath)
+	updateConfig(rebalanceAg, RebalanceEnabledKey, "true")
+	rebalance(cur, rebalanceAg, AvailableBucket, ReserveBucket, 1000)
 	if buckets[ReserveBucket] != 1000 {
 		t.Fatalf("reserve bucket: %d != 1000", buckets[ReserveBucket])
 	}
@@ -164,15 +257,15 @@ func TestAgentRebalance(t *testing.T) {
 		t.Fatalf("available bucket: %d != 4000", buckets[AvailableBucket])
 	}
 	if total != 5000 {
-		t.Fatalf("rebalance changed the total: %d != 5000", total)
+		t.Fatalf("the rebalance changed the total: %d != 5000", total)
 	}
 }
 
-func TestAgentRebalanceRefusesInsufficientBucket(t *testing.T) {
+func TestAgentRebalanceRefusesInsufficientBucket(cur realm, t *testing.T) {
 	reset()
-	deposit("g1depositor", 5000)
-	updateConfig(RebalanceEnabledKey, "true", "g1owner")
-	message, ok := capturePanic(func() { rebalance(ReserveBucket, AvailableBucket, 1000, PolicyRealmPath) })
+	deposit(cur, rebalanceIns, 5000)
+	updateConfig(rebalanceIns, RebalanceEnabledKey, "true")
+	message, ok := capturePanic(func() { rebalance(cur, rebalanceIns, ReserveBucket, AvailableBucket, 1000) })
 	if !ok {
 		t.Fatal("expected a panic")
 	}
@@ -181,83 +274,89 @@ func TestAgentRebalanceRefusesInsufficientBucket(t *testing.T) {
 	}
 }
 
-func TestAgentUpdateConfigOwnership(t *testing.T) {
+func TestAgentUpdateConfigOwnership(cur realm, t *testing.T) {
 	reset()
-	updateConfig(MaxSingleOutflowKey, "1000ugnot", "g1owner")
+	updateConfig(outflowAgent, MaxSingleOutflowKey, "1000ugnot")
 	if maxSingleOutflow != 1000 {
 		t.Fatalf("max single outflow: %d != 1000", maxSingleOutflow)
 	}
-	if owner != "g1owner" {
+	if owner != outflowAgent.String() {
 		t.Fatalf("owner: %q", owner)
 	}
-	if _, ok := capturePanic(func() { updateConfig(MaxSingleOutflowKey, "2000ugnot", "g1other") }); !ok {
+	if _, ok := capturePanic(func() { updateConfig(address("g1other"), MaxSingleOutflowKey, "2000ugnot") }); !ok {
 		t.Fatal("expected a panic for a foreign owner")
 	}
-	if _, ok := capturePanic(func() { updateConfig("unknown_key", "x", "g1owner") }); !ok {
+	if _, ok := capturePanic(func() { updateConfig(outflowAgent, "unknown_key", "x") }); !ok {
 		t.Fatal("expected a panic for an unknown key")
 	}
 }
 
-func TestAgentUpdateConfigAppendsUniqueCallers(t *testing.T) {
+func TestAgentUpdateConfigAppendsUniqueCallers(cur realm, t *testing.T) {
 	reset()
-	updateConfig(AllowedCallersKey, "gno.land/r/other", "g1owner")
-	updateConfig(AllowedCallersKey, "gno.land/r/other", "g1owner")
+	updateConfig(callerAgent, AllowedCallersKey, "g1trusted")
+	updateConfig(callerAgent, AllowedCallersKey, "g1trusted")
 	count := 0
 	for _, caller := range allowedCallers {
-		if caller == "gno.land/r/other" {
+		if caller == "g1trusted" {
 			count++
 		}
 	}
 	if count != 1 {
-		t.Fatalf("caller was added %d times", count)
+		t.Fatalf("the caller was added %d times", count)
 	}
 }
 
-func TestDryRunActionMovesNoFunds(t *testing.T) {
+func TestDryRunActionMovesNoFunds(cur realm, t *testing.T) {
 	reset()
-	deposit("g1depositor", 5000)
-	updateConfig(MaxSingleOutflowKey, "1000ugnot", "g1owner")
-	report := dryRun("AgentPayout", "g1recipient", 5000)
+	registerStatute(cur, dryRunAgent, "cap", "AmountLimit", 1000, "", "")
+	deposit(cur, dryRunAgent, 5000)
+	report := dryRun(cur, dryRunAgent, "AgentPayout", testPayee, 5000)
 	if !strings.Contains(report, core.CodeMaxSingleOutflowExceeded) {
-		t.Fatalf("dry run did not report the refusal: %q", report)
+		t.Fatalf("the dry run did not report the refusal: %q", report)
+	}
+	if !strings.Contains(report, `"allowed":false`) {
+		t.Fatalf("the dry run did not report the refusal: %q", report)
 	}
 	if total != 5000 {
-		t.Fatalf("dry run moved funds: %d != 5000", total)
+		t.Fatalf("the dry run moved funds: %d != 5000", total)
 	}
 	if payouts != 0 {
-		t.Fatalf("dry run counted a payout: %d != 0", payouts)
+		t.Fatalf("the dry run counted a payout: %d != 0", payouts)
 	}
 }
 
-func TestDryRunActionReportsAllowance(t *testing.T) {
+func TestDryRunActionReportsAllowance(cur realm, t *testing.T) {
 	reset()
-	deposit("g1depositor", 5000)
-	report := dryRun("AgentPayout", "g1recipient", 1000)
+	deposit(cur, dryRunAllowAg, 5000)
+	report := dryRun(cur, dryRunAllowAg, "AgentPayout", testPayee, 1000)
 	if !strings.Contains(report, `"allowed":true`) {
-		t.Fatalf("dry run did not report the allowance: %q", report)
+		t.Fatalf("the dry run did not report the allowance: %q", report)
+	}
+	if !strings.Contains(report, "result=ALLOWED") {
+		t.Fatalf("the dry run did not carry the statute row: %q", report)
 	}
 }
 
-func TestRender(t *testing.T) {
+func TestRender(cur realm, t *testing.T) {
 	reset()
-	deposit("g1depositor", 5000)
+	deposit(cur, testAgent, 5000)
 	out := render()
 	if !strings.Contains(out, "Lintel vault") {
-		t.Fatalf("render is missing its title: %q", out)
+		t.Fatalf("the render is missing its title: %q", out)
 	}
-	if !strings.Contains(out, "5000ugnot") {
-		t.Fatalf("render is missing the balance: %q", out)
+	if !strings.Contains(out, "5000") {
+		t.Fatalf("the render is missing the balance: %q", out)
 	}
 }
 
 func TestCrossingWrapperRuns(cur realm, t *testing.T) {
 	reset()
-	Deposit(cross(cur), "g1depositor", 5000)
-	if Total(cross(cur)) != 5000 {
-		t.Fatalf("total: %d != 5000", Total(cross(cur)))
+	Deposit(cross(cur), testAgent, 5000)
+	if total != 5000 {
+		t.Fatalf("total: %d != 5000", total)
 	}
 	if out := Render(""); !strings.Contains(out, "Lintel vault") {
-		t.Fatalf("render is missing its title: %q", out)
+		t.Fatalf("the render is missing its title: %q", out)
 	}
 }
 

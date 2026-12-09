@@ -4,6 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { NAV_ITEMS } from '@/lib/site';
 import { useLintel } from './state-provider';
+import { OctagonHalt, ShieldCheck, Info } from './icons';
 
 /**
  * Footer with a live colophon.
@@ -24,6 +25,7 @@ export function Footer() {
       : networkState === 'offline'
         ? 'stamp stamp-halted'
         : 'stamp stamp-muted';
+  const StatusIcon = networkState === 'live' ? ShieldCheck : networkState === 'offline' ? OctagonHalt : Info;
 
   return (
     <footer className="relative z-10 mt-24 border-t border-[var(--color-ink)] bg-[var(--color-paper)]">
@@ -65,11 +67,12 @@ export function Footer() {
             data-testid="footer-network-state"
             data-network-state={networkState}
           >
+            <StatusIcon className="h-3.5 w-3.5" />
             {statusLabel}
           </span>
           <ul className="mt-4 space-y-2 font-mono text-[12px] text-[var(--color-ink2)]">
             <li>Chain · {chainId || 'onyx-1'}</li>
-            <li>Height · {networkState === 'live' && blockHeight ? blockHeight : '—'}</li>
+            <li>Height · {networkState === 'live' && blockHeight ? blockHeight : 'unknown'}</li>
             <li>Realm · {realmPackage || 'gno.land/r/deployer/lintel'}</li>
             <li>Type · Newsreader / Instrument Sans / JetBrains Mono</li>
           </ul>

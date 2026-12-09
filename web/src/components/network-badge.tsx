@@ -1,6 +1,7 @@
 'use client';
 
 import { useLintel } from './state-provider';
+import { OctagonHalt, ShieldCheck, Info } from './icons';
 
 /**
  * Live Onyx reachability badge.
@@ -17,10 +18,11 @@ export function NetworkBadge() {
   const label = networkState === 'live' ? 'Onyx live' : networkState === 'offline' ? 'Onyx unreachable' : 'Onyx';
   const className =
     networkState === 'live' ? 'stamp stamp-live' : networkState === 'offline' ? 'stamp stamp-halted' : 'stamp stamp-muted';
+  const StatusIcon = networkState === 'live' ? ShieldCheck : networkState === 'offline' ? OctagonHalt : Info;
 
   return (
     <span className={className} data-testid="network-badge" data-network-state={networkState}>
-      <span aria-hidden="true" className="inline-block h-[6px] w-[6px] bg-current" />
+      <StatusIcon className="h-3.5 w-3.5" />
       {label}
       {networkState === 'live' && blockHeight ? (
         <span className="font-mono normal-case tracking-normal">#{blockHeight}</span>

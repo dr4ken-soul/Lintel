@@ -6,7 +6,7 @@ import { OnyxRpc } from '@/lib/gno/client';
 import { detectCodeExecutionDisabled } from '@/lib/onyx/live';
 
 export const metadata: Metadata = {
-  title: 'Inspect — read a realm as the node serves it',
+  title: 'Inspect: read a realm as the node serves it',
   description:
     'Scan any Onyx realm over the public RPC: exported functions, exact source files, SHA-256 hashes and the crossing matrix.',
 };

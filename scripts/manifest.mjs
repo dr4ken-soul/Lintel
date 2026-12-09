@@ -10,12 +10,18 @@
 // cannot answer vm/qeval; in that case the manifest is still written and the
 // verification section records the blocked code RPC_CODE_EXEC_DISABLED.
 //
+// Truthfulness: the manifest only claims a deployment when the deployer
+// address and the transaction hash of every package are known. Until then its
+// `status` is `not-deployed` and every transaction hash is null. The live
+// verification results live in their own report file
+// (data/deployment.onyx.verify.json); see scripts/verify-live.mjs.
+//
 // No secret is ever read or written by this script.
 
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { updateManifest } from './lib/manifest.mjs';
+import { updateManifest, MANIFEST_SCHEMA, MANIFEST_STATUS, emptyPackages } from './lib/manifest.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..');
@@ -23,21 +29,20 @@ const repoRoot = resolve(here, '..');
 const DEFAULT_MANIFEST = join(repoRoot, 'data', 'deployment.onyx.json');
 const DEFAULT_SEED = join(repoRoot, 'data', 'seed', 'statutes.seed.json');
 
+// The manifest of a deployment that did not happen: every hash is null and
+// the status says so.
 const TEMPLATE = {
-  schema: 'lintel.deployment.v1',
+  schema: MANIFEST_SCHEMA,
   network: 'onyx-testnet',
   chainId: 'onyx-1',
+  status: MANIFEST_STATUS.NOT_DEPLOYED,
   rpcUrl: 'https://rpc.onyx.testnets.gno.land:443',
+  rpcUrls: ['https://rpc.onyx.testnets.gno.land:443', 'https://gno-onyx-rpc.bonynode.online'],
   gnowebUrl: 'https://onyx.testnets.gno.land',
   deployedAt: null,
   deployerAddress: null,
-  packages: {
-    pure: { pkgPath: 'gno.land/p/deployer/lintel', txHash: null },
-    policy: { pkgPath: 'gno.land/r/deployer/lintel', txHash: null },
-    treasury: { pkgPath: 'gno.land/r/deployer/treasury', txHash: null },
-  },
+  packages: emptyPackages(),
   seed: { statutes: [], receipts: { allowed: null, halted: null } },
-  verification: { status: 'not-verified', verifiedAt: null, checks: [] },
 };
 
 function parseArgs(argv) {
@@ -71,16 +76,18 @@ const opts = parseArgs(process.argv.slice(2));
 if (opts.command === 'init') {
   await mkdir(dirname(opts.manifestPath), { recursive: true });
   await writeFile(opts.manifestPath, `${JSON.stringify(TEMPLATE, null, 2)}\n`);
-  console.log(`manifest initialized: ${opts.manifestPath}`);
+  console.log(`manifest initialized: ${opts.manifestPath} (status=${TEMPLATE.status})`);
 } else if (opts.command === 'show') {
   const raw = await readFile(opts.manifestPath, 'utf8');
   console.log(raw.trimEnd());
 } else if (opts.command === 'update') {
-  const { manifest, queries } = await updateManifest({
+  const { manifest, verification, queries } = await updateManifest({
     manifestPath: opts.manifestPath,
     seedPath: opts.seedPath,
   });
-  console.log(`manifest updated: ${opts.manifestPath} (status=${manifest.verification.status})`);
+  console.log(
+    `manifest updated: ${opts.manifestPath} (status=${manifest.status}, seed=${verification.status})`,
+  );
   for (const query of queries) {
     console.log(`  ${query.label}: ${query.status}${query.code ? ` (${query.code})` : ''}`);
   }

@@ -17,6 +17,32 @@ test('the home hero states the approved lead and proof verbatim', async ({ page 
   await expect(heading).toHaveText(LEAD);
   await expect(heading).toHaveCSS('text-align', 'left');
   await expect(page.getByText(PROOF, { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+});
+
+test('the approved first viewport keeps the ledger row and rail in view without overlap', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+
+  const header = page.getByRole('banner');
+  await expect(header).toHaveCSS('height', '56px');
+
+  const ledger = page.getByRole('region', { name: 'Living Statute Ledger' });
+  const rail = page.getByRole('complementary', { name: 'Crossing trace' });
+  const [ledgerBox, railBox] = await Promise.all([ledger.boundingBox(), rail.boundingBox()]);
+
+  expect(ledgerBox).not.toBeNull();
+  expect(railBox).not.toBeNull();
+  expect(ledgerBox!.x + ledgerBox!.width).toBeLessThanOrEqual(railBox!.x);
+
+  const firstRow = page.locator('[data-testid="ledger-clause"]').first();
+  if ((await page.locator('[data-testid="ledger-clause"]').count()) > 0) {
+    const rowBox = await firstRow.boundingBox();
+    expect(rowBox).not.toBeNull();
+    expect(rowBox!.y).toBeGreaterThanOrEqual(0);
+    expect(rowBox!.y + rowBox!.height).toBeLessThanOrEqual(900);
+    await expect(firstRow).toContainText('§01');
+  }
 });
 
 test('the home screen renders the Living Statute Ledger with live clauses', async ({ page }) => {
