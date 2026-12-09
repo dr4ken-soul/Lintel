@@ -30,6 +30,7 @@ export interface StatuteSummary {
   params: string[];
 }
 
+/** Reference clauses used to explain the product. They are not live registrations. */
 export const STATUTES: StatuteSummary[] = [
   {
     slug: 'single-outflow-cap',

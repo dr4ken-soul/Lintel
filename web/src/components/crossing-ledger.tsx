@@ -28,7 +28,7 @@ export function CrossingLedger({ receipts, emptyMessage = 'No crossing has been 
       ) : (
         receipts.map((receipt, index) => (
           <article key={`${receipt.id}-${index}`} className="ledger-row" data-testid="ledger-row" data-verdict={receipt.verdict}>
-            <span className="ledger-mono text-[var(--color-ink2)]">{receipt.height || 'not available'}</span>
+            <span className="ledger-mono text-[var(--color-ink2)]">{receipt.height ?? 'not available'}</span>
             <span>
               <span className="block text-[14px] font-medium">{receipt.action || 'unknown action'}</span>
               {receipt.clause ? (

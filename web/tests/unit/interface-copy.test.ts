@@ -58,6 +58,23 @@ describe('interface copy policy', () => {
     expect(source).not.toMatch(/\u2197/);
   });
 
+  it('does not label reference clauses as live registrations', () => {
+    const explorer = readFileSync(join(SOURCE_ROOT, 'components/statute-explorer.tsx'), 'utf8');
+    const vault = readFileSync(join(SOURCE_ROOT, 'app/vault/page.tsx'), 'utf8');
+    expect(explorer).toContain('not live registrations');
+    expect(explorer).not.toContain('Armed clauses');
+    expect(vault).not.toContain('Armed clauses');
+    expect(vault).toContain('Reference clauses');
+  });
+
+  it('does not print fallback chain or realm claims in the footer', () => {
+    const footer = readFileSync(join(SOURCE_ROOT, 'components/footer.tsx'), 'utf8');
+    expect(footer).not.toContain("chainId || 'onyx-1'");
+    expect(footer).not.toContain("realmPackage || 'gno.land/r/deployer/lintel'");
+    expect(footer).toContain("chainId || 'not available'");
+    expect(footer).toContain("realmPackage || 'not available'");
+  });
+
   it('uses words for empty-value fallbacks instead of punctuation', () => {
     for (const file of files) {
       const source = readFileSync(file, 'utf8');

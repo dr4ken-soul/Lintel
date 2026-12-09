@@ -11,10 +11,11 @@ import type { CrossingReceipt, StatuteClause } from '@/lib/gno/queries';
 import { ArrowRight, ChevronDown, External, Ledger, Refresh, Statutes } from './icons';
 
 /**
- * The published catalog of statute sheets, with a preview dialog. The live
- * ledger of the realm is `LivingStatuteLedger` below.
+ * A catalog of reference clause examples, with a preview dialog. These rows
+ * are not live registrations. The live ledger of the realm is
+ * `LivingStatuteLedger` below.
  */
-export function StatuteExplorer({ label = 'Statutes' }: { label?: string }) {
+export function StatuteExplorer({ label = 'Reference clauses' }: { label?: string }) {
   const { dispatch } = useLintel();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState<StatuteSummary | null>(null);
@@ -47,7 +48,7 @@ export function StatuteExplorer({ label = 'Statutes' }: { label?: string }) {
             <p className="ledger-mono mt-4 text-[var(--color-ink2)]">{statute.param}</p>
             <div className="mt-5 flex items-center gap-4">
               <Link href={`/s/${statute.slug}`} className="text-link">
-                Read the sheet <External className="inline-block h-3.5 w-3.5 align-[-0.1em]" />
+                Open the reference sheet <External className="inline-block h-3.5 w-3.5 align-[-0.1em]" />
               </Link>
               <button
                 type="button"

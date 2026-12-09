@@ -71,9 +71,9 @@ export function Footer() {
             {statusLabel}
           </span>
           <ul className="mt-4 space-y-2 font-mono text-[12px] text-[var(--color-ink2)]">
-            <li>Chain · {chainId || 'onyx-1'}</li>
+            <li>Chain · {chainId || 'not available'}</li>
             <li>Height · {networkState === 'live' && blockHeight ? blockHeight : 'unknown'}</li>
-            <li>Realm · {realmPackage || 'gno.land/r/deployer/lintel'}</li>
+            <li>Realm · {realmPackage || 'not available'}</li>
             <li>Type · Newsreader / Instrument Sans / JetBrains Mono</li>
           </ul>
         </div>

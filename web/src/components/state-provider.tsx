@@ -41,7 +41,7 @@ export function StateProvider({ children }: { children: ReactNode }) {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const json = (await response.json()) as {
           network?: { state?: 'live' | 'offline'; blockHeight?: number; chainId?: string };
-          realm?: { package?: string; codeExecutionDisabled?: boolean };
+          realm?: { package?: string | null; deploymentStatus?: string; codeExecutionDisabled?: boolean };
         };
         if (cancelled) return;
         dispatch({

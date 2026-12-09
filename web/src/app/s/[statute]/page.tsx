@@ -22,7 +22,9 @@ export const dynamic = 'force-dynamic';
 /**
  * The statute permalink.
  *
- * The segment is a base64url encoded v1 statute document. A valid document
+ * The segment is a base64url encoded v1 statute document. Legacy example
+ * slugs remain readable, but their registration status is always checked on
+ * chain and they are never presented as armed from the catalog alone. A valid document
  * renders the rule, the predicate, the parameters and the SHA-256 of the
  * document, plus the live registration status read from the policy realm. A
  * malformed document renders a halt sheet with HTTP 200: the permalink is
@@ -157,7 +159,7 @@ export default async function StatutePage({ params }: PageProps) {
 
       <section className="mt-10" aria-labelledby="other-statutes-heading">
         <h2 id="other-statutes-heading" className="font-display text-[22px] tracking-[-0.035em]">
-          Other statutes
+          Reference clauses
         </h2>
         <ul className="mt-4 grid gap-4 md:grid-cols-3">
           {STATUTES.map((other) => (

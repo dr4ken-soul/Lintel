@@ -9,7 +9,7 @@ import { readNodeStatus, readPolicyRealm, readTreasuryTelemetry } from '@/lib/on
 
 export const metadata: Metadata = {
   title: 'Vault: the customs crossing ledger',
-  description: 'Live view of the Onyx policy realm: armed clauses, crossing receipts and realm stats.',
+  description: 'Live view of the Onyx policy realm: active clauses, crossing receipts and realm stats.',
 };
 
 export const dynamic = 'force-dynamic';
@@ -69,8 +69,8 @@ export default async function VaultPage() {
         {[
           { label: 'Node', value: live ? 'Onyx live' : 'Unreachable' },
           { label: 'Block height', value: node.blockHeight ? String(node.blockHeight) : 'not available' },
-          { label: 'Checks', value: stats ? String(stats.checks) : 'not available' },
-          { label: 'Halted', value: stats ? String(stats.halted) : 'not available' },
+          { label: 'Checks', value: stats?.checks === null || stats?.checks === undefined ? 'not available' : String(stats.checks) },
+          { label: 'Halted', value: stats?.halted === null || stats?.halted === undefined ? 'not available' : String(stats.halted) },
         ].map((item) => (
           <div key={item.label} className="sheet px-5 py-4">
             <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
@@ -138,13 +138,13 @@ export default async function VaultPage() {
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Available
                 </dt>
-                <dd className="ledger-mono mt-1">{treasury.availableUgnot || 'not available'}</dd>
+                <dd className="ledger-mono mt-1">{treasury.availableUgnot === '' ? 'not available' : treasury.availableUgnot}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Reserve
                 </dt>
-                <dd className="ledger-mono mt-1">{treasury.reserveUgnot || 'not available'}</dd>
+                <dd className="ledger-mono mt-1">{treasury.reserveUgnot === '' ? 'not available' : treasury.reserveUgnot}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
@@ -166,13 +166,13 @@ export default async function VaultPage() {
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Max outflow
                 </dt>
-                <dd className="ledger-mono mt-1">{treasury.maxSingleOutflow || 'not available'}</dd>
+                <dd className="ledger-mono mt-1">{treasury.maxSingleOutflow === '' ? 'not available' : treasury.maxSingleOutflow}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Reserve floor
                 </dt>
-                <dd className="ledger-mono mt-1">{treasury.reserveFloor || 'not available'}</dd>
+                <dd className="ledger-mono mt-1">{treasury.reserveFloor === '' ? 'not available' : treasury.reserveFloor}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
@@ -206,37 +206,37 @@ export default async function VaultPage() {
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Checks
                 </dt>
-                <dd className="ledger-mono mt-1">{stats ? String(stats.checks) : 'not available'}</dd>
+                <dd className="ledger-mono mt-1">{stats?.checks === null || stats?.checks === undefined ? 'not available' : String(stats.checks)}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Allowed
                 </dt>
-                <dd className="ledger-mono mt-1">{stats ? String(stats.allowed) : 'not available'}</dd>
+                <dd className="ledger-mono mt-1">{stats?.allowed === null || stats?.allowed === undefined ? 'not available' : String(stats.allowed)}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Halted
                 </dt>
-                <dd className="ledger-mono mt-1">{stats ? String(stats.halted) : 'not available'}</dd>
+                <dd className="ledger-mono mt-1">{stats?.halted === null || stats?.halted === undefined ? 'not available' : String(stats.halted)}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Window
                 </dt>
                 <dd className="ledger-mono mt-1">
-                  {stats && stats.windowSeconds ? `${stats.windowSeconds}s` : 'not available'}
+                  {stats?.windowSeconds === null || stats?.windowSeconds === undefined ? 'not available' : `${stats.windowSeconds}s`}
                 </dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Breaker
                 </dt>
-                <dd className="ledger-mono mt-1">{stats ? (stats.breakerTripped ? 'tripped' : 'closed') : 'not available'}</dd>
+                <dd className="ledger-mono mt-1">{stats?.breakerTripped === null || stats?.breakerTripped === undefined ? 'not available' : stats.breakerTripped ? 'tripped' : 'closed'}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
-                  Armed clauses
+                  Active clauses
                 </dt>
                 <dd className="ledger-mono mt-1">
                   {policy ? String(policy.statutes.filter((clause) => clause.enabled).length) : 'not available'}
@@ -266,7 +266,7 @@ export default async function VaultPage() {
 
         <div className="mt-4 grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
           <CrossingLedger
-            receipts={receipts.map((receipt) => ({ ...receipt, height: receipt.height ?? 0 }))}
+            receipts={receipts}
             emptyMessage={
               codeExecutionDisabled
                 ? 'This node refuses realm code execution, so no receipts could be read.'
@@ -290,7 +290,7 @@ export default async function VaultPage() {
       </section>
 
       <section className="mt-16">
-        <StatuteExplorer label="Armed clauses" />
+        <StatuteExplorer label="Reference clauses" />
       </section>
 
       <section className="mt-16">
