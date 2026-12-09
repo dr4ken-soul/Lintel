@@ -1,17 +1,17 @@
 {
   "schema": "lintel.seed.v1",
-  "description": "Seed plan for the Lintel policy realm on Onyx. Every call is sent as a signed MsgCall in the order given. The package paths and the agent address in this plan are placeholders ({POLICY_PKG}, {TREASURY_PKG}, {PURE_PKG}, {AGENT_ADDR}, {STATUTE_KEY}) that scripts/seed-onyx.sh resolves from the funded deployer account before anything is signed, so the plan never carries a literal namespace. The statute carries three sections: §01 a single outflow cap of 500000ugnot, §02 a recipient allowlist plus an origin lock, and §03 a 1000000ugnot spend cap over a 200 block window together with a 5000bps reserve floor. The plan finishes with one allowed crossing and one recorded refused crossing.",
+  "description": "Seed plan for the Lintel policy realm on Onyx. Every call is sent as a signed MsgCall in the order given. The package paths and the agent address in this plan are placeholders ({POLICY_PKG}, {TREASURY_PKG}, {PURE_PKG}, {AGENT_ADDR}, {STATUTE_KEY}) that scripts/seed-onyx.sh resolves from the funded deployer account before anything is signed, so the plan never carries a literal namespace. The statute carries three sections: §01 a single outflow cap of 500000ugnot, §02 a recipient allowlist plus an origin lock, and §03 a 1000000ugnot spend cap over a 200 block window together with a 5000bps reserve floor. The plan then records one allowed crossing and one recorded refused crossing, and it exercises the toggle and the circuit breaker of the statute before it leaves the statute active and the breaker closed.",
   "policyRealm": "{POLICY_PKG}",
   "calls": [
     {
-      "label": "statute:01-single-outflow-cap",
+      "label": "statute:01-amount-cap",
       "kind": "statute",
       "pkgpath": "{POLICY_PKG}",
       "func": "RegisterClause",
       "args": [
         "{TREASURY_PKG}",
         "{AGENT_ADDR}",
-        "01-single-outflow-cap",
+        "01-amount-cap",
         "Single Outflow Cap",
         "AmountLimit",
         "500000",
@@ -33,7 +33,7 @@
         "{TREASURY_PKG}",
         "{AGENT_ADDR}",
         "02-recipient-allowlist",
-        "Recipient Allowlist",
+        "Recipient Allowlist and Direct Origin",
         "RecipientAllowlist",
         "0",
         "0",
@@ -42,7 +42,7 @@
         "{AGENT_ADDR}",
         "",
         "true",
-        "recipient in allowlist"
+        "recipient in allowlist && origin == agentAddr"
       ]
     },
     {
@@ -67,15 +67,15 @@
       ]
     },
     {
-      "label": "statute:03-window-reserve-floor",
+      "label": "statute:03-window-cap",
       "kind": "statute",
       "pkgpath": "{POLICY_PKG}",
       "func": "RegisterClause",
       "args": [
         "{TREASURY_PKG}",
         "{AGENT_ADDR}",
-        "03-window-reserve-floor",
-        "Window Spend Cap and Reserve Floor",
+        "03-window-cap",
+        "Window Spend Cap",
         "WindowCap",
         "1000000",
         "200",
@@ -84,7 +84,7 @@
         "",
         "",
         "false",
-        "windowSpent + amount <= 1000000ugnot && vaultBalanceBefore - amount >= vaultBalanceBefore * 5000 / 10000"
+        "windowSpent + amount <= 1000000ugnot"
       ]
     },
     {
@@ -106,28 +106,6 @@
         "",
         "false",
         "vaultBalanceBefore - amount >= vaultBalanceBefore * 5000 / 10000"
-      ]
-    },
-    {
-      "label": "toggle:02-origin-lock:off",
-      "kind": "toggle",
-      "pkgpath": "{POLICY_PKG}",
-      "func": "ToggleClause",
-      "args": [
-        "{STATUTE_KEY}",
-        "02-origin-lock",
-        "false"
-      ]
-    },
-    {
-      "label": "toggle:02-origin-lock:on",
-      "kind": "toggle",
-      "pkgpath": "{POLICY_PKG}",
-      "func": "ToggleClause",
-      "args": [
-        "{STATUTE_KEY}",
-        "02-origin-lock",
-        "true"
       ]
     },
     {
@@ -159,6 +137,28 @@
       ]
     },
     {
+      "label": "toggle:03-reserve-floor:off",
+      "kind": "toggle",
+      "pkgpath": "{POLICY_PKG}",
+      "func": "ToggleClause",
+      "args": [
+        "{STATUTE_KEY}",
+        "03-reserve-floor",
+        "false"
+      ]
+    },
+    {
+      "label": "toggle:03-reserve-floor:on",
+      "kind": "toggle",
+      "pkgpath": "{POLICY_PKG}",
+      "func": "ToggleClause",
+      "args": [
+        "{STATUTE_KEY}",
+        "03-reserve-floor",
+        "true"
+      ]
+    },
+    {
       "label": "breaker:trip",
       "kind": "breaker-trip",
       "pkgpath": "{POLICY_PKG}",
@@ -183,12 +183,12 @@
     {
       "label": "statutes",
       "pkgpath": "{POLICY_PKG}",
-      "expr": "GetStatuteJSON()"
+      "expr": "GetStatuteJSON(\"{TREASURY_PKG}\",\"{AGENT_ADDR}\")"
     },
     {
       "label": "receipts",
       "pkgpath": "{POLICY_PKG}",
-      "expr": "GetReceiptsJSON()"
+      "expr": "GetReceiptsJSON(\"{TREASURY_PKG}\",0)"
     },
     {
       "label": "stats",

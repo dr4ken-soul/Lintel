@@ -36,7 +36,7 @@ describe('normalizeStatutes', () => {
 
   it('tolerates an array payload and missing fields', () => {
     const result = normalizeStatutes([{ id: 'window-rate-cap', kind: 'WindowCap' }]);
-    expect(result[0]).toMatchObject({ id: 'window-rate-cap', kind: 'WindowCap', param: '', enabled: true });
+    expect(result[0]).toMatchObject({ id: 'window-rate-cap', kind: 'WindowCap', param: '', enabled: false });
   });
 
   it('returns an empty list for an unusable payload', () => {
@@ -82,7 +82,7 @@ describe('normalizeStats', () => {
     expect(stats).toEqual({ checks: 12, allowed: 9, halted: 3, breakerTripped: true, windowSeconds: 60 });
   });
 
-  it('returns zeroed counters for a missing payload', () => {
-    expect(normalizeStats(null)).toEqual({ checks: 0, allowed: 0, halted: 0, breakerTripped: false, windowSeconds: 0 });
+  it('returns unknown counters for a missing payload', () => {
+    expect(normalizeStats(null)).toEqual({ checks: null, allowed: null, halted: null, breakerTripped: null, windowSeconds: null });
   });
 });

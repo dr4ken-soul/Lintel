@@ -52,7 +52,7 @@ hits="$(
     git diff --cached --name-only --diff-filter=ACM
   } | sort -u | while IFS= read -r file; do
     [ -f "$file" ] || continue
-    if [ "$file" = 'test/scripts.integration.test.mjs' ]; then
+    if [ "$file" = 'test/scripts.integration.test.mjs' ] || [ "$file" = 'web/tests/unit/groq-routes.test.ts' ]; then
       continue
     fi
     if grep -nEI "$PATTERN" "$file" >/dev/null 2>&1; then

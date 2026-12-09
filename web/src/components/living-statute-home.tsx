@@ -10,7 +10,7 @@ import type { CrossingReceipt, RealmStats, StatuteClause } from '@/lib/gno/queri
 export interface LivingStatuteHomeProps {
   clauses: StatuteClause[];
   receipts: CrossingReceipt[];
-  stats: RealmStats;
+  stats: RealmStats | null;
   error: string;
   codeExecutionDisabled: boolean;
   nodeState: 'live' | 'offline';
@@ -93,9 +93,11 @@ export function LivingStatuteHome({
               {composerOpen ? 'Close the composer' : 'Open the composer'}
             </button>
             <p className="ledger-mono text-[var(--color-ink2)]">
-              {stats.checks} checks · {stats.allowed} allowed · {stats.halted} halted
+              {stats
+                ? `${stats.checks} checks · ${stats.allowed} allowed · ${stats.halted} halted`
+                : 'Realm counters unavailable'}
             </p>
-            {stats.breakerTripped ? <span className="stamp stamp-halted">Circuit breaker tripped</span> : null}
+            {stats?.breakerTripped ? <span className="stamp stamp-halted">Circuit breaker tripped</span> : null}
           </div>
 
           <div id="clause-composer" className="mt-6">

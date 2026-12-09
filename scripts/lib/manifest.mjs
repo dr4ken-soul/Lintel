@@ -279,6 +279,14 @@ export async function recordDeployment({
 
   const pkgMap = packagePathsFor(deployerAddress);
   const records = normalizeTxRecords(packages);
+  // The source hash of every package: the caller's value when it has one,
+  // the hash of the local source tree otherwise. An empty value is no value.
+  const givenSourceHashes = Object.fromEntries(
+    Object.entries(sourceHashes || {}).filter(([, value]) => Boolean(value)),
+  );
+  const computedSourceHashes = Object.keys(givenSourceHashes).length
+    ? givenSourceHashes
+    : await sourceHashesFor();
   manifest.packages = manifest.packages || {};
   let complete = true;
   for (const key of ['pure', 'policy', 'treasury']) {
@@ -291,7 +299,7 @@ export async function recordDeployment({
       txHash: record?.txHash ?? previous.txHash ?? null,
       txHeight: record?.txHeight ?? previous.txHeight ?? null,
       deployedAt: record?.timestamp ?? previous.deployedAt ?? null,
-      sourceHash: sourceHashes?.[key] ?? previous.sourceHash ?? null,
+      sourceHash: computedSourceHashes?.[key] ?? previous.sourceHash ?? null,
     };
   }
   manifest.status = complete ? 'deployed' : 'not-deployed';
@@ -309,7 +317,9 @@ export async function recordDeployment({
  */
 export async function updateManifest({
   manifestPath = join(repoRoot, 'data', 'deployment.onyx.json'),
-  reportPath = join(repoRoot, 'data', 'deployment.onyx.verify.json'),
+  // The report lives next to the manifest by default: a run against a manifest
+  // in another directory never writes into the repository.
+  reportPath = null,
   seedPath = join(repoRoot, 'data', 'seed', 'statutes.seed.json'),
   rpcUrl = process.env.GNO_RPC_URL || DEFAULT_RPC_URLS[0],
   rpcUrls = rpcUrlList(process.env.GNO_RPC_URLS),
@@ -476,8 +486,10 @@ export async function updateManifest({
     ),
     checks: verification.checks,
   };
-  await mkdir(dirname(reportPath), { recursive: true });
-  await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);
+  const targetReportPath =
+    reportPath || join(dirname(resolve(manifestPath)), 'deployment.onyx.verify.json');
+  await mkdir(dirname(targetReportPath), { recursive: true });
+  await writeFile(targetReportPath, `${JSON.stringify(report, null, 2)}\n`);
 
   return { manifest, live, queries, report, verification };
 }

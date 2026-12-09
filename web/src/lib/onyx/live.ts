@@ -74,8 +74,8 @@ export interface LivePolicy {
     verdict: 'ALLOWED' | 'HALTED';
     clause: string;
     reason: string;
-    /** The block height of the receipt, or null when the realm reported none. */
-    height: number | null;
+    /** The block height of the receipt, or undefined when the realm reported none. */
+    height: number | undefined;
   }[];
 }
 
@@ -133,6 +133,12 @@ function asNumberOrNull(value: unknown): number | null {
     if (Number.isFinite(parsed)) return parsed;
   }
   return null;
+}
+
+/** Read a number the node reported, or undefined when it reported none. */
+function asNumberOrUndefined(value: unknown): number | undefined {
+  const parsed = asNumberOrNull(value);
+  return parsed === null ? undefined : parsed;
 }
 
 /** Read a boolean the node reported, or null when it reported none. */
@@ -341,12 +347,12 @@ export async function readNodeStatus(rpc: OnyxRpc): Promise<NodeStatus> {
     return {
       state: 'live',
       chainId: status.node_info?.network ?? '',
-      blockHeight: height !== null && Number.isFinite(height) ? height : null,
+      blockHeight: height !== null && Number.isFinite(height) ? height : undefined,
       message: 'node reachable',
     };
   } catch (error) {
     const info = rpcErrorInfo(error);
-    return { state: 'offline', chainId: '', blockHeight: null, message: info.message };
+    return { state: 'offline', chainId: '', blockHeight: undefined, message: info.message };
   }
 }
 
@@ -400,7 +406,8 @@ export async function readPolicyRealm(rpc: OnyxRpc, policyPackage: string): Prom
         id: asString(entry.id),
         kind: asString(entry.kind),
         param: asString(entry.param),
-        enabled: asBoolean(entry.enabled, true),
+        // A clause the realm did not report as enabled is not shown as armed.
+        enabled: asBoolean(entry.enabled) ?? false,
       })),
     receipts: receipts
       .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object')
@@ -414,7 +421,7 @@ export async function readPolicyRealm(rpc: OnyxRpc, policyPackage: string): Prom
           verdict: raw === 'ALLOWED' ? ('ALLOWED' as const) : ('HALTED' as const),
           clause: asString(entry.clause),
           reason: asString(entry.reason),
-          height: asNumberOrNull(entry.height),
+          height: asNumberOrUndefined(entry.height),
         };
       }),
   };

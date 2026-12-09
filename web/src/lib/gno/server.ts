@@ -1,30 +1,31 @@
 import { OnyxRpc, OnyxRpcError, RPC_CODE_EXEC_DISABLED } from './client';
-import { loadRealmSnapshot, type RealmSnapshot } from './queries';
+import { loadRealmSnapshot, type RealmSnapshot, type RealmStats } from './queries';
 
 export const POLICY_PACKAGE = process.env.GNO_POLICY_PACKAGE ?? 'gno.land/r/deployer/lintel';
 export const TREASURY_PACKAGE = process.env.GNO_TREASURY_PACKAGE ?? 'gno.land/r/deployer/treasury';
 export const PURE_PACKAGE = process.env.GNO_PURE_PACKAGE ?? 'gno.land/p/deployer/lintel';
 export const GNOWEB_URL = process.env.GNO_GNOWEB_URL ?? 'https://onyx.testnets.gno.land';
 
-export interface RealmView extends RealmSnapshot {
+export interface RealmView extends Omit<RealmSnapshot, 'stats'> {
   nodeStatus: {
     state: 'live' | 'offline';
     chainId: string;
-    blockHeight: number;
+    /** The node height, or undefined when the node did not report one. */
+    blockHeight: number | undefined;
     message: string;
   };
   policyPackage: string;
   treasuryPackage: string;
   gnowebUrl: string;
+  /**
+   * The realm counters, or null when the realm could not be read.
+   *
+   * A realm that could not be read has no counters: it does not have zero
+   * crossings. The null is the difference between a clean ledger and an
+   * unreadable one.
+   */
+  stats: RealmStats | null;
 }
-
-const EMPTY_SNAPSHOT: RealmSnapshot = {
-  statutes: [],
-  receipts: [],
-  stats: { checks: 0, allowed: 0, halted: 0, breakerTripped: false, windowSeconds: 0 },
-  codeExecutionDisabled: false,
-  error: '',
-};
 
 /**
  * Read the live realm for a server-rendered page. Never throws: the page
@@ -40,18 +41,18 @@ export async function loadRealmView(): Promise<RealmView> {
   let nodeStatus: RealmView['nodeStatus'] = {
     state: 'offline',
     chainId: '',
-    blockHeight: 0,
+    blockHeight: undefined,
     message: 'the Onyx node did not answer',
   };
 
   try {
     const status = await rpc.status();
     const rawHeight = status.sync_info?.latest_block_height;
-    const height = rawHeight ? Number(rawHeight) : 0;
+    const height = rawHeight === undefined || rawHeight === '' ? undefined : Number(rawHeight);
     nodeStatus = {
       state: 'live',
       chainId: status.node_info?.network ?? process.env.GNO_CHAIN_ID ?? '',
-      blockHeight: Number.isFinite(height) ? height : 0,
+      blockHeight: height !== undefined && Number.isFinite(height) ? height : undefined,
       message: 'node reachable',
     };
   } catch (error) {
@@ -63,12 +64,24 @@ export async function loadRealmView(): Promise<RealmView> {
 
   try {
     const snapshot = await loadRealmSnapshot(rpc, POLICY_PACKAGE);
-    return { ...snapshot, nodeStatus, policyPackage: POLICY_PACKAGE, treasuryPackage: TREASURY_PACKAGE, gnowebUrl: GNOWEB_URL };
+    return {
+      ...snapshot,
+      // The snapshot fills its counters with zeros when a query does not
+      // answer. Those zeros are not a reading, so they are dropped: a realm
+      // that could not be read reports no counters at all.
+      stats: snapshot.error ? null : snapshot.stats,
+      nodeStatus,
+      policyPackage: POLICY_PACKAGE,
+      treasuryPackage: TREASURY_PACKAGE,
+      gnowebUrl: GNOWEB_URL,
+    };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'realm read failed';
     const codeExecutionDisabled = error instanceof OnyxRpcError && error.code === RPC_CODE_EXEC_DISABLED;
     return {
-      ...EMPTY_SNAPSHOT,
+      statutes: [],
+      receipts: [],
+      stats: null,
       codeExecutionDisabled,
       error: message,
       nodeStatus,

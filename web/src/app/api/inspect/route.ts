@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { OnyxRpc, OnyxRpcError, RPC_CODE_EXEC_DISABLED } from '@/lib/gno/client';
 import { POLICY_PACKAGE } from '@/lib/gno/server';
+import { buildSimulateExpression, parseAmount, parseAuditRows } from '@/lib/onyx/live';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -10,7 +11,14 @@ const InspectRequest = z.object({
   action: z.string().min(1).max(120),
   recipient: z.string().min(1).max(200),
   amount: z.string().min(1).max(120),
-  statuteId: z.string().min(1).max(120),
+  /**
+   * The clause under test.
+   *
+   * The realm evaluates every enabled clause of the statute, so the clause id
+   * is not part of the SimulateCheck call: it only names the row the caller
+   * is most interested in.
+   */
+  statuteId: z.string().max(120).optional(),
 });
 
 interface AuditRow {
@@ -21,9 +29,16 @@ interface AuditRow {
 }
 
 /**
- * POST /api/inspect. Runs the realm's own SimulateCheck over the public RPC
- * and returns the audit row. A node that refuses code execution is reported
- * as such, never as a pass.
+ * POST /api/inspect.
+ *
+ * Runs the realm's own SimulateCheck over the public RPC and returns the
+ * audit rows it printed. The expression uses the realm signature
+ * SimulateCheck(action, recipient, amount) with a numeric amount, and every
+ * user supplied string is escaped as a Gno string literal.
+ *
+ * A node that refuses code execution is reported as such, never as a pass.
+ * A payload the realm did not produce is reported as such, never as a
+ * fabricated verdict.
  */
 export async function POST(request: Request) {
   let body: unknown;
@@ -41,24 +56,59 @@ export async function POST(request: Request) {
     );
   }
 
-  const { action, recipient, amount, statuteId } = parsed.data;
+  const { action, recipient, amount: amountText } = parsed.data;
+  const amount = parseAmount(amountText);
+  if (amount === null) {
+    return NextResponse.json(
+      { error: 'the amount must be a whole number of ugnot, optionally written as 1000ugnot', code: 'BAD_REQUEST' },
+      { status: 400 },
+    );
+  }
+
   const rpc = new OnyxRpc({
     rpcUrl: process.env.GNO_RPC_URL ?? 'https://rpc.onyx.testnets.gno.land:443',
     chainId: process.env.GNO_CHAIN_ID ?? 'onyx-1',
   });
 
-  const expression = `SimulateCheck("${action}", "${recipient}", "${amount}", "${statuteId}")`;
+  const expression = buildSimulateExpression(action, recipient, amount);
 
   try {
     const payload = await rpc.qeval(POLICY_PACKAGE, expression);
-    const row = parseAuditRow(payload);
-    if (!row) {
+    const rows = parseAuditRows(payload);
+    if (rows.length === 0) {
       return NextResponse.json(
         { error: 'the realm returned a payload that is not an audit row', code: 'BAD_MODEL_OUTPUT' },
         { status: 502 },
       );
     }
-    return NextResponse.json({ ok: true, result: row });
+
+    const halting = rows.find((row) => row.result === 'HALTED');
+    const decided = halting ?? rows[0];
+    if (!decided) {
+      return NextResponse.json(
+        { error: 'the realm returned no audit row', code: 'BAD_MODEL_OUTPUT' },
+        { status: 502 },
+      );
+    }
+    const result: AuditRow = {
+      clause: decided.clause,
+      verdict: decided.result,
+      code: decided.code,
+      reason: decided.reason,
+    };
+
+    return NextResponse.json({
+      ok: true,
+      result,
+      rows: rows.map((row) => ({
+        clause: row.clause,
+        kind: row.kind,
+        verdict: row.result,
+        code: row.code,
+        reason: row.reason,
+      })),
+      blockHeight: await readBlockHeight(rpc),
+    });
   } catch (error) {
     if (error instanceof OnyxRpcError && error.code === RPC_CODE_EXEC_DISABLED) {
       return NextResponse.json(
@@ -77,37 +127,15 @@ export async function POST(request: Request) {
   }
 }
 
-function parseAuditRow(payload: string): AuditRow | null {
-  const trimmed = payload.trim();
-  if (!trimmed) return null;
-
-  let parsed: unknown;
+/** The height the node is serving, or null when it did not report one. */
+async function readBlockHeight(rpc: OnyxRpc): Promise<number | null> {
   try {
-    parsed = JSON.parse(trimmed);
+    const status = await rpc.status();
+    const raw = status.sync_info?.latest_block_height;
+    if (raw === undefined || raw === '') return null;
+    const height = Number(raw);
+    return Number.isFinite(height) ? height : null;
   } catch {
-    parsed = null;
+    return null;
   }
-
-  if (typeof parsed === 'object' && parsed !== null) {
-    const record = parsed as Record<string, unknown>;
-    const verdictRaw = String(record.verdict ?? record.result ?? '').toUpperCase();
-    return {
-      clause: String(record.clause ?? record.clauseId ?? ''),
-      verdict: verdictRaw === 'ALLOWED' ? 'ALLOWED' : 'HALTED',
-      code: String(record.code ?? record.haltCode ?? ''),
-      reason: String(record.reason ?? record.detail ?? ''),
-    };
-  }
-
-  // Some realm versions return the formatted audit row as plain text.
-  const allowed = /\bALLOWED\b/i.test(trimmed);
-  const halted = /\bHALTED\b/i.test(trimmed);
-  if (!allowed && !halted) return null;
-  const codeMatch = trimmed.match(/\b([A-Z][A-Z0-9_]{4,})\b/);
-  return {
-    clause: '',
-    verdict: allowed ? 'ALLOWED' : 'HALTED',
-    code: halted ? (codeMatch?.[1] ?? '') : '',
-    reason: trimmed,
-  };
 }

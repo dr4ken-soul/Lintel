@@ -2,7 +2,7 @@
   "name": "lintel-web",
   "version": "1.0.0",
   "private": true,
-  "description": "Lintel — Living Statute Sheet and Customs Crossing Ledger web app (Next.js 15 App Router)",
+  "description": "Lintel \u2014 Living Statute Sheet and Customs Crossing Ledger web app (Next.js 15 App Router)",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -39,5 +39,6 @@
   },
   "engines": {
     "node": ">=20.9.0"
-  }
+  },
+  "packageManager": "pnpm@9.15.9"
 }

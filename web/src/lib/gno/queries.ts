@@ -52,15 +52,17 @@ export interface CrossingReceipt {
   verdict: 'ALLOWED' | 'HALTED';
   clause: string;
   reason: string;
-  height: number;
+  /** The block height of the receipt, or undefined when the realm reported none. */
+  height: number | undefined;
 }
 
 export interface RealmStats {
-  checks: number;
-  allowed: number;
-  halted: number;
-  breakerTripped: boolean;
-  windowSeconds: number;
+  /** Every counter is null when the node did not report it. */
+  checks: number | null;
+  allowed: number | null;
+  halted: number | null;
+  breakerTripped: boolean | null;
+  windowSeconds: number | null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -73,16 +75,16 @@ function asString(value: unknown, fallback = ''): string {
   return fallback;
 }
 
-function asNumber(value: unknown, fallback = 0): number {
+function asNumber(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'string') {
+  if (typeof value === 'string' && value.trim() !== '') {
     const parsed = Number(value);
     if (Number.isFinite(parsed)) return parsed;
   }
-  return fallback;
+  return null;
 }
 
-function asBoolean(value: unknown, fallback = false): boolean {
+function asBoolean(value: unknown, fallback: boolean | null = null): boolean | null {
   if (typeof value === 'boolean') return value;
   if (typeof value === 'string') {
     const normalized = value.trim().toLowerCase();
@@ -123,7 +125,8 @@ export function normalizeStatutes(payload: unknown): StatuteClause[] {
       id: asString(entry.id ?? entry.name ?? entry.key),
       kind: asString(entry.kind ?? entry.type ?? entry.clauseKind),
       param: asString(entry.param ?? entry.value ?? entry.args),
-      enabled: asBoolean(entry.enabled ?? entry.active, true),
+      // A clause the realm did not report as enabled is not shown as armed.
+      enabled: asBoolean(entry.enabled ?? entry.active) ?? false,
     }))
     .filter((clause) => clause.id !== '' || clause.kind !== '');
 }
@@ -144,7 +147,7 @@ export function normalizeReceipts(payload: unknown): CrossingReceipt[] {
         verdict,
         clause: asString(entry.clause ?? entry.clauseId),
         reason: asString(entry.reason ?? entry.code ?? entry.detail),
-        height: asNumber(entry.height ?? entry.blockHeight, 0),
+        height: asNumber(entry.height ?? entry.blockHeight) ?? undefined,
       };
     });
 }
@@ -152,14 +155,14 @@ export function normalizeReceipts(payload: unknown): CrossingReceipt[] {
 /** Normalise the realm counters. */
 export function normalizeStats(payload: unknown): RealmStats {
   if (!isRecord(payload)) {
-    return { checks: 0, allowed: 0, halted: 0, breakerTripped: false, windowSeconds: 0 };
+    return { checks: null, allowed: null, halted: null, breakerTripped: null, windowSeconds: null };
   }
   return {
-    checks: asNumber(payload.checks ?? payload.total ?? payload.evaluations, 0),
-    allowed: asNumber(payload.allowed ?? payload.passed, 0),
-    halted: asNumber(payload.halted ?? payload.refused ?? payload.blocked, 0),
-    breakerTripped: asBoolean(payload.breakerTripped ?? payload.tripped, false),
-    windowSeconds: asNumber(payload.windowSeconds ?? payload.window, 0),
+    checks: asNumber(payload.checks ?? payload.total ?? payload.evaluations),
+    allowed: asNumber(payload.allowed ?? payload.passed),
+    halted: asNumber(payload.halted ?? payload.refused ?? payload.blocked),
+    breakerTripped: asBoolean(payload.breakerTripped ?? payload.tripped),
+    windowSeconds: asNumber(payload.windowSeconds ?? payload.window),
   };
 }
 
@@ -188,7 +191,7 @@ export async function loadRealmSnapshot(
   const empty: RealmSnapshot = {
     statutes: [],
     receipts: [],
-    stats: { checks: 0, allowed: 0, halted: 0, breakerTripped: false, windowSeconds: 0 },
+    stats: { checks: null, allowed: null, halted: null, breakerTripped: null, windowSeconds: null },
     codeExecutionDisabled: false,
     error: '',
   };

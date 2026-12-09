@@ -51,6 +51,10 @@ function parseArgs(argv) {
     manifestPath: DEFAULT_MANIFEST,
     seedPath: DEFAULT_SEED,
   };
+  if (opts.command === '-h' || opts.command === '--help') {
+    console.log('usage: node scripts/manifest.mjs <update|show|init> [--manifest PATH] [--seed PATH]');
+    process.exit(0);
+  }
   for (let i = 1; i < argv.length; i += 1) {
     const arg = argv[i];
     const next = () => {

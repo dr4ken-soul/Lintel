@@ -209,7 +209,10 @@ check_deployer_funded() {
   rpc="$(select_rpc_url)"
   addr="$DEPLOYER_ADDRESS"
   local balance
-  balance="$(node "$LINTEL_LIB_DIR/onyx-rpc.mjs" --balance --address "$addr" --rpc-url "$rpc" 2>&1)" || {
+  # The endpoint list is tried in order: the official Onyx node first, the
+  # BonyNode alternative second.
+  balance="$(node "$LINTEL_LIB_DIR/onyx-rpc.mjs" --balance --address "$addr" \
+    --rpc-url "$rpc" --rpc-urls "$(rpc_url_candidates | tr '\n' ' ')" 2>&1)" || {
     scrub "$balance" >&2
     die "could not read the balance of $addr from $rpc"
   }
