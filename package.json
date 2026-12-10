@@ -23,7 +23,9 @@
     "manifest": "node scripts/manifest.mjs",
     "check:secrets": "bash scripts/check-secrets.sh"
   },
-  "devDependencies": {
-    "next": "15.5.29"
+  "dependencies": {
+    "next": "15.5.29",
+    "react": "19.1.10",
+    "react-dom": "19.1.10"
   }
 }
