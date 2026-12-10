@@ -2,6 +2,6 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "installCommand": "npm ci",
-  "buildCommand": "cd web && npm ci && npm run build && cd .. && rm -rf .next && cp -R web/.next .next",
+  "buildCommand": "rm -rf src public next.config.ts postcss.config.mjs tsconfig.json next-env.d.ts && cp -R web/src . && cp -R web/public . && cp web/next.config.ts web/postcss.config.mjs web/tsconfig.json web/next-env.d.ts . && npm run build:vercel",
   "outputDirectory": ".next"
 }
