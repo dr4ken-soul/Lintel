@@ -7,7 +7,8 @@
  */
 
 export interface ExecuteInput {
-  policyPackage: string;
+  treasuryPackage: string;
+  agentAddr: string;
   action: string;
   recipient: string;
   amount: number;
@@ -22,9 +23,9 @@ export interface ExecuteResult {
 }
 
 /**
- * Ask the wallet to sign and broadcast a MsgCall to the policy realm.
+ * Ask the wallet to sign and broadcast a MsgCall to the treasury realm.
  *
- * The realm judges the crossing itself; the wallet only carries the call.
+ * The treasury calls the policy realm before moving funds; the wallet only carries the crossing.
  */
 export async function executeCrossing(input: ExecuteInput): Promise<ExecuteResult> {
   try {
@@ -51,9 +52,9 @@ export async function executeCrossing(input: ExecuteInput): Promise<ExecuteResul
         caller,
         send: '',
         max_deposit: '',
-        pkg_path: input.policyPackage,
-        func: 'CheckAndRecord',
-        args: [input.action, input.recipient, String(input.amount), input.clauseId],
+        pkg_path: input.treasuryPackage,
+        func: 'AgentPayout',
+        args: [input.agentAddr, input.recipient, String(input.amount)],
       }),
     );
 

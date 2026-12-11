@@ -38,6 +38,9 @@ const (
 	// CodeNoStatute is raised when an action names a statute that does
 	// not exist.
 	CodeNoStatute = "NO_STATUTE_REGISTERED"
+	// CodeUnauthorizedPolicyMutation is raised when a caller attempts to
+	// mutate policy state outside the protected target realm.
+	CodeUnauthorizedPolicyMutation = "UNAUTHORIZED_POLICY_MUTATION"
 )
 
 // defaultTargetRealm is the realm whose crossings are judged when the
@@ -267,6 +270,11 @@ func ResetCircuitBreaker(cur realm, statuteKey string, reason string) {
 //
 // A refusal is recorded as a HALTED receipt before the verdict is returned,
 // so the ledger keeps a receipt for every crossing that did not happen.
+//
+// The public function keeps the historical panic-on-refusal contract. Code
+// that needs a non-panicking realm boundary should use
+// CheckAndRecordResult, which performs the same evaluation and returns the
+// refusal instead of panicking.
 func CheckAndRecord(
 	cur realm,
 	agentAddr address,
@@ -276,14 +284,62 @@ func CheckAndRecord(
 	vaultBalanceBefore int64,
 	argsSummary string,
 ) (bool, string) {
-	return checkAndRecord(callerRealm(cur), agentAddr, funcName, recipient, amount, vaultBalanceBefore, argsSummary)
+	allowed, message := CheckAndRecordResult(
+		cur,
+		agentAddr,
+		funcName,
+		recipient,
+		amount,
+		vaultBalanceBefore,
+		argsSummary,
+	)
+	if !allowed {
+		panic(message)
+	}
+	return allowed, message
+}
+
+// CheckAndRecordResult evaluates the statute of an agent and records the
+// outcome without panicking on a refusal.
+//
+// The immediate caller is derived from cur.Previous(). A direct user call
+// cannot mutate receipts, counters or window state. A realm call is accepted
+// only when the immediate caller realm is the statute's protected
+// TargetRealm and the requested agent is the statute's registered AgentAddr.
+// Authentication happens before every policy-state mutation.
+//
+// When no statute is registered, the result fails closed with CodeNoStatute
+// and the canonical LINTEL_HALT message. It never allows by default.
+func CheckAndRecordResult(
+	cur realm,
+	agentAddr address,
+	funcName string,
+	recipient address,
+	amount int64,
+	vaultBalanceBefore int64,
+	argsSummary string,
+) (bool, string) {
+	targetRealm := callerRealm(cur)
+	key := statuteKey(targetRealm, agentAddr.String())
+	st, exists := statutes[key]
+	if !exists {
+		reason := "no statute registered for agent"
+		return false, core.HaltPrefix + "no-statute:" + CodeNoStatute + ":" + reason
+	}
+	if !authorizedPolicyCaller(cur, st, agentAddr) {
+		reason := "immediate caller realm does not match protected target realm"
+		return false, core.HaltPrefix + "policy-authentication:" + CodeUnauthorizedPolicyMutation + ":" + reason
+	}
+	return checkAndRecord(targetRealm, agentAddr, funcName, recipient, amount, vaultBalanceBefore, argsSummary)
 }
 
 // RecordRefusal records a refusal that was decided elsewhere.
 //
-// It is used by callers that enforce the statute themselves, so that the
-// ledger keeps a receipt for every crossing that did not happen. It never
-// panics: the refusal is already decided.
+// It is used by protected realms that enforce the statute themselves, so the
+// ledger keeps a receipt for every crossing that did not happen. The caller
+// must be the statute's protected target realm and the agent must be
+// registered. Unauthorized calls return a canonical rejection and never
+// mutate receipts or counters.
 func RecordRefusal(
 	cur realm,
 	agentAddr address,
@@ -293,7 +349,19 @@ func RecordRefusal(
 	clauseID string,
 	reason string,
 ) string {
-	return recordRefusal(callerRealm(cur), agentAddr, funcName, recipient, amount, clauseID, reason)
+	if cur.Previous().IsUserCall() {
+		return core.HaltPrefix + "policy-authentication:" + CodeUnauthorizedPolicyMutation + ":direct users cannot mutate policy state"
+	}
+	targetRealm := callerRealm(cur)
+	key := statuteKey(targetRealm, agentAddr.String())
+	st, exists := statutes[key]
+	if !exists {
+		return core.HaltPrefix + "no-statute:" + CodeNoStatute + ":no statute registered for agent"
+	}
+	if !authorizedPolicyCaller(cur, st, agentAddr) {
+		return core.HaltPrefix + "policy-authentication:" + CodeUnauthorizedPolicyMutation + ":immediate caller realm does not match protected target realm"
+	}
+	return recordRefusal(targetRealm, agentAddr, funcName, recipient, amount, clauseID, reason)
 }
 
 // SimulateCheck evaluates the statute of an agent without recording
@@ -313,11 +381,34 @@ func SimulateCheck(
 	if targetRealm == "" {
 		targetRealm = defaultTargetRealm
 	}
+	return simulateCheckWithSpend(targetRealm, agentAddr, funcName, recipient, amount, vaultBalanceBefore, -1)
+}
+
+// simulateCheckWithSpend evaluates a statute without mutating policy state.
+// A negative windowSpent uses the statute's recorded sliding window; a
+// non-negative value substitutes that explicit spend for window clauses.
+func simulateCheckWithSpend(
+	targetRealm string,
+	agentAddr address,
+	funcName string,
+	recipient address,
+	amount int64,
+	vaultBalanceBefore int64,
+	windowSpent int64,
+) string {
+	if targetRealm == "" {
+		targetRealm = defaultTargetRealm
+	}
 	ctx := buildContext(targetRealm, agentAddr, funcName, recipient, amount, vaultBalanceBefore, "")
 	key := statuteKey(targetRealm, agentAddr.String())
 	st, exists := statutes[key]
 	if !exists {
-		verdict := core.Verdict{Allowed: true, Reason: "no statute registered for agent"}
+		verdict := core.Verdict{
+			Allowed:  false,
+			ClauseID: "no-statute",
+			Code:     CodeNoStatute,
+			Reason:   "no statute registered for agent",
+		}
 		return core.FormatAuditRow(verdict, ctx)
 	}
 	if breaker := breakers[key]; breaker.Tripped {
@@ -329,7 +420,7 @@ func SimulateCheck(
 		}
 		return core.FormatAuditRow(verdict, ctx)
 	}
-	remaining, verdict, refused := evaluate(st, ctx)
+	remaining, verdict, refused := evaluateWithSpend(st, ctx, windowSpent)
 	if refused {
 		return core.FormatAuditRow(verdict, ctx)
 	}
@@ -337,6 +428,35 @@ func SimulateCheck(
 	verdict.Reason = "all active clauses allow the action"
 	verdict.RemainingBudget = remaining
 	return core.FormatAuditRow(verdict, ctx)
+}
+
+// SimulateCheckWithSpent evaluates a statute with an explicit amount already
+// spent in its sliding window. It never records a receipt or mutates policy
+// state.
+func SimulateCheckWithSpent(
+	targetRealm string,
+	agentAddr address,
+	funcName string,
+	recipient address,
+	amount int64,
+	vaultBalanceBefore int64,
+	windowSpent int64,
+) string {
+	return simulateCheckWithSpend(targetRealm, agentAddr, funcName, recipient, amount, vaultBalanceBefore, windowSpent)
+}
+
+// SimulateCandidateClause evaluates the canonical candidate-clause vector
+// against an explicit window spend. It is read-only like SimulateCheck.
+func SimulateCandidateClause(
+	targetRealm string,
+	agentAddr address,
+	funcName string,
+	recipient address,
+	amount int64,
+	vaultBalanceBefore int64,
+	windowSpent int64,
+) string {
+	return simulateCheckWithSpend(targetRealm, agentAddr, funcName, recipient, amount, vaultBalanceBefore, windowSpent)
 }
 
 // GetStatuteJSON returns the statute of one agent as a JSON document.
@@ -573,6 +693,12 @@ func recordRefusal(
 // measured against its own sliding window. The first refusal wins, exactly
 // like the pure package does for a list of clauses.
 func evaluate(st Statute, ctx core.ActionContext) (int64, core.Verdict, bool) {
+	return evaluateWithSpend(st, ctx, -1)
+}
+
+// evaluateWithSpend evaluates a statute using explicit window spend when it
+// is non-negative, otherwise it uses the statute's recorded sliding window.
+func evaluateWithSpend(st Statute, ctx core.ActionContext, explicitWindowSpent int64) (int64, core.Verdict, bool) {
 	remaining := int64(0)
 	hasWindow := false
 	for i := range st.Clauses {
@@ -582,7 +708,11 @@ func evaluate(st Statute, ctx core.ActionContext) (int64, core.Verdict, bool) {
 		}
 		spent := int64(0)
 		if spec.Kind == core.ClauseKindWindowCap {
-			spent = windowSpend(st, spec.WindowBlocks, ctx.BlockHeight)
+			if explicitWindowSpent >= 0 {
+				spent = explicitWindowSpent
+			} else {
+				spent = windowSpend(st, spec.WindowBlocks, ctx.BlockHeight)
+			}
 		}
 		verdict := core.EvaluateAll([]core.ClauseSpec{spec}, spent, ctx)
 		if !verdict.Allowed {
@@ -664,6 +794,22 @@ func callerRealm(cur realm) string {
 		return defaultTargetRealm
 	}
 	return path
+}
+
+// authorizedPolicyCaller authenticates a policy mutation made across a
+// realm boundary.
+//
+// Direct user calls are never allowed to mutate policy state or receipts.
+// A realm call is accepted only when its immediate caller is the statute's
+// protected TargetRealm and the requested agent is the statute's registered
+// AgentAddr.
+func authorizedPolicyCaller(cur realm, st Statute, requestedAgent address) bool {
+	previous := cur.Previous()
+	if previous.IsUserCall() {
+		return false
+	}
+	return previous.PkgPath() == st.TargetRealm &&
+		st.AgentAddr != "" && st.AgentAddr == requestedAgent.String()
 }
 
 // currentHeight is the block height the evaluation runs at.

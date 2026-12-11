@@ -10,8 +10,11 @@ export type NetworkState = 'unknown' | 'live' | 'offline';
 
 export interface NetworkStatus {
   state: NetworkState;
-  blockHeight: number;
+  /** The last live height, or undefined before the first successful reading. */
+  blockHeight: number | undefined;
   chainId: string;
+  /** True when the latest reading is offline and the last live value is stale. */
+  stale: boolean;
   /** Policy realm path reported by the node probe, when known. */
   realmPackage: string;
   /** True when the node refuses realm code execution over RPC. */
@@ -69,8 +72,9 @@ export const initialState: LintelState = {
   selectedStatuteId: '',
   network: {
     state: 'unknown',
-    blockHeight: 0,
+    blockHeight: undefined,
     chainId: '',
+    stale: false,
     realmPackage: '',
     codeExecutionDisabled: false,
   },
@@ -92,7 +96,7 @@ export const initialState: LintelState = {
 
 export interface NetworkStatusPayload {
   state: NetworkState;
-  blockHeight: number;
+  blockHeight: number | undefined;
   chainId: string;
   realmPackage?: string;
   codeExecutionDisabled?: boolean;
@@ -124,8 +128,12 @@ export function stateReducer(state: LintelState, action: LintelAction): LintelSt
           state: action.payload.state,
           // Keep the last known height so the header does not blink to zero
           // while the node is briefly unreachable.
-          blockHeight: action.payload.blockHeight || state.network.blockHeight,
+          blockHeight:
+            action.payload.blockHeight !== undefined
+              ? action.payload.blockHeight
+              : state.network.blockHeight,
           chainId: action.payload.chainId || state.network.chainId,
+          stale: action.payload.state === 'offline',
           realmPackage: action.payload.realmPackage || state.network.realmPackage,
           codeExecutionDisabled:
             action.payload.codeExecutionDisabled ?? state.network.codeExecutionDisabled,

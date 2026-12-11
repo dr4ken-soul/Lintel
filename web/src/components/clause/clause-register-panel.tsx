@@ -4,10 +4,12 @@ export function ClauseRegisterPanel({
   preview,
   onRegister,
   canRegister,
+  evaluationStatus,
 }: {
   preview: string;
   onRegister: () => void;
   canRegister: boolean;
+  evaluationStatus: string;
 }) {
   return (
     <div className="mt-8 border-t border-[var(--color-rule)] pt-6">
@@ -16,6 +18,7 @@ export function ClauseRegisterPanel({
       <p className="mt-2 text-[13px] leading-relaxed text-[var(--color-ink2)]">
         Registration is a signed realm call from your wallet. Nothing is broadcast until the wallet signs it.
       </p>
+      <p className="ledger-mono mt-2 text-[12px] text-[var(--color-ink2)]">{evaluationStatus}</p>
       <button type="button" className="btn mt-4" onClick={onRegister} disabled={!canRegister}>Register on-chain</button>
     </div>
   );

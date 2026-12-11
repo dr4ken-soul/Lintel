@@ -46,6 +46,9 @@ const (
 	RebalanceEnabledKey = "rebalance_enabled"
 	// OwnerKey transfers the ownership of the vault.
 	OwnerKey = "owner"
+	// AgentSessionAddrKey authorizes an agent session address. The
+	// authorized session is still subject to the policy realm's statutes.
+	AgentSessionAddrKey = "agent_session_addr"
 )
 
 // Bucket names of the vault ledger.
@@ -76,6 +79,10 @@ var (
 	rebalanceEnabled bool
 	// owner is the address that may change the configuration.
 	owner string
+	// agentSessionAddr is the authorized agent session address. It may
+	// attempt agent operations, but sensitive functions remain subject to
+	// the policy realm's statutes.
+	agentSessionAddr string
 	// lastDepositor is the address of the most recent deposit.
 	lastDepositor string
 	// payouts counts the payouts the vault has executed.
@@ -123,19 +130,26 @@ func AgentRebalance(cur realm, agentAddr address, fromBucket string, toBucket st
 
 // AgentUpdateConfig changes the operational configuration of the vault.
 //
-// The agent is the account the change is filed under. The first agent that
-// changes the configuration becomes the owner of the vault; after that only
-// the owner may change it.
+// The actual caller is derived from cur.Previous(); agentAddr is only the
+// agent identity under which the operation is filed and cannot impersonate
+// the owner. The owner may change the configuration. An authorized agent
+// session may attempt the same function, but the policy realm's statute
+// decides whether the sensitive operation is allowed.
 func AgentUpdateConfig(cur realm, agentAddr address, key string, value string) string {
-	return updateConfig(agentAddr, key, value)
+	caller := cur.Previous().Address()
+	isAgentSession := owner != "" && caller.String() != owner && caller.String() == agentSessionAddr
+	if isAgentSession {
+		assertStatute(cur, agentAddr, "AgentUpdateConfig", agentAddr, 0)
+	}
+	return updateConfig(caller, agentAddr, key, value, isAgentSession)
 }
 
 // DryRunAction reports what a crossing would do, without moving funds.
 //
 // The returned document holds the operational verdict of the vault and the
 // audit row the statute of the agent would produce.
-func DryRunAction(cur realm, agentAddr address, action string, recipient address, amount int64) string {
-	return dryRun(cur, agentAddr, action, recipient, amount)
+func DryRunAction(cur realm, agentAddr address, action string, recipient address, amount int64, argExtra string) string {
+	return dryRun(cur, agentAddr, action, recipient, amount, argExtra)
 }
 
 // Render renders the vault for gnoweb.
@@ -211,11 +225,18 @@ func rebalance(cur realm, agentAddr address, fromBucket string, toBucket string,
 }
 
 // updateConfig changes the operational configuration of the vault.
-func updateConfig(agentAddr address, key string, value string) string {
+//
+// caller is the authenticated immediate caller. agentAddr is the identity
+// under which the operation is filed. Only the owner may change the vault
+// configuration; an authorized agent session is allowed to attempt a
+// sensitive configuration update, but that attempt must pass the policy
+// realm's FunctionLock.
+func updateConfig(caller address, agentAddr address, key string, value string, allowAgentSession bool) string {
 	if owner == "" {
-		owner = agentAddr.String()
-	} else if owner != agentAddr.String() {
-		panic("only the owner of the vault may change its configuration")
+		owner = caller.String()
+	}
+	if owner != caller.String() && !(allowAgentSession && caller.String() == agentSessionAddr) {
+		panic("only the owner or authorized agent session of the vault may change its configuration")
 	}
 	switch key {
 	case AllowedCallersKey:
@@ -241,6 +262,11 @@ func updateConfig(agentAddr address, key string, value string) string {
 			panic("owner must not be empty")
 		}
 		owner = value
+	case AgentSessionAddrKey:
+		if value == "" {
+			panic("agent session address must not be empty")
+		}
+		agentSessionAddr = value
 	default:
 		panic("unknown configuration key: " + key)
 	}
@@ -248,7 +274,7 @@ func updateConfig(agentAddr address, key string, value string) string {
 }
 
 // dryRun reports what a crossing would do, without moving funds.
-func dryRun(cur realm, agentAddr address, action string, recipient address, amount int64) string {
+func dryRun(cur realm, agentAddr address, action string, recipient address, amount int64, argExtra string) string {
 	ctx := actionContext(agentAddr, action, recipient, amount)
 	operational := core.EvaluateAll(operationalSpecs(action), 0, ctx)
 	statute := policy.SimulateCheck(
@@ -274,6 +300,8 @@ func dryRun(cur realm, agentAddr address, action string, recipient address, amou
 	b.WriteString(jsonString(recipient.String()))
 	b.WriteString(`,"amount":`)
 	b.WriteString(jsonString(strconv.FormatInt(amount, 10)))
+	b.WriteString(`,"argExtra":`)
+	b.WriteString(jsonString(argExtra))
 	b.WriteString(`,"allowed":`)
 	b.WriteString(strconv.FormatBool(allowed))
 	b.WriteString(`,"code":`)
@@ -304,7 +332,7 @@ func auditField(row string, name string) string {
 // assertStatute asks the policy realm for the verdict of the statute of the
 // agent and halts with the canonical message when the statute refuses.
 func assertStatute(cur realm, agentAddr address, funcName string, recipient address, amount int64) {
-	allowed, message := policy.CheckAndRecord(
+	allowed, message := policy.CheckAndRecordResult(
 		cross(cur),
 		agentAddr,
 		funcName,

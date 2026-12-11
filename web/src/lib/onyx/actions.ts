@@ -3,7 +3,7 @@
 import { OnyxRpc, OnyxRpcError, RPC_CODE_EXEC_DISABLED } from '../gno/client';
 import { loadDeploymentPlan } from '../deployment';
 import { scanRealm, type RealmScan } from '../inspect/scan';
-import { simulateCrossing, type CrossingVerdict } from './live';
+import { readTreasuryTotal, simulateCrossing, type CrossingVerdict } from './live';
 
 /**
  * Server actions for the interior routes.
@@ -25,6 +25,7 @@ function rpcFromPlan() {
 }
 
 export interface DryRunInput {
+  agentAddr: string;
   action: string;
   recipient: string;
   amount: number;
@@ -41,13 +42,34 @@ export interface DryRunResult {
 /** Simulate a crossing against the live policy and treasury realms. */
 export async function dryRunCrossing(input: DryRunInput): Promise<DryRunResult> {
   const { plan, rpc } = rpcFromPlan();
+  const agentAddr = input.agentAddr.trim();
+  if (!agentAddr) throw new Error('a dry-run needs the agent address');
+  const vaultBalanceBefore = await readTreasuryTotal(rpc, plan.treasuryPackage);
+  if (vaultBalanceBefore === null) {
+    const verdict: CrossingVerdict = {
+      verdict: 'UNKNOWN',
+      clause: '',
+      code: 'MISSING_BALANCE',
+      reason: 'the treasury realm did not report a live balance',
+      rows: [],
+      operational: [],
+      error: 'the treasury realm did not report a live balance',
+      errorCode: 'MISSING_BALANCE',
+    };
+    return { verdict, clauseId: '', memo: input.memo };
+  }
   const verdict = await simulateCrossing(
     rpc,
     plan.policyPackage,
     plan.treasuryPackage,
-    input.action,
-    input.recipient,
-    input.amount,
+    {
+      action: input.action,
+      recipient: input.recipient,
+      amount: input.amount,
+      agentAddr,
+      vaultBalanceBefore,
+      argExtra: input.memo,
+    },
   );
   const clauseId = verdict.clause || verdict.rows[0]?.clause || '';
   return { verdict, clauseId, memo: input.memo };

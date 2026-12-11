@@ -75,7 +75,7 @@ const QFUNCS = {
     'GetStatsJSON',
     'Render',
   ],
-  [TREASURY]: ['Deposit', 'AgentPayout', 'Total', 'Render'],
+  [TREASURY]: ['Deposit', 'AgentPayout', 'AgentRebalance', 'AgentUpdateConfig', 'DryRunAction', 'Total', 'Render'],
 };
 
 function startNode({

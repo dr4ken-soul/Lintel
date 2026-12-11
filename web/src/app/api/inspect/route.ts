@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { OnyxRpc, OnyxRpcError, RPC_CODE_EXEC_DISABLED } from '@/lib/gno/client';
 import { POLICY_PACKAGE } from '@/lib/gno/server';
-import { buildSimulateExpression, parseAmount, parseAuditRows } from '@/lib/onyx/live';
+import { buildSimulateCheckExpression } from '@/lib/realm-calls';
+import { parseAmount, parseAuditRows, parseLiveNumericAmount } from '@/lib/onyx/live';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,6 +19,7 @@ const InspectRequest = z.object({
    * is not part of the SimulateCheck call: it only names the row the caller
    * is most interested in.
    */
+  agentAddr: z.string().min(1).max(200),
   statuteId: z.string().max(120).optional(),
 });
 
@@ -56,7 +58,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const { action, recipient, amount: amountText } = parsed.data;
+  const { action, recipient, amount: amountText, agentAddr } = parsed.data;
   const amount = parseAmount(amountText);
   if (amount === null) {
     return NextResponse.json(
@@ -69,8 +71,33 @@ export async function POST(request: Request) {
     rpcUrl: process.env.GNO_RPC_URL ?? 'https://rpc.onyx.testnets.gno.land:443',
     chainId: process.env.GNO_CHAIN_ID ?? 'onyx-1',
   });
+  const treasuryPackage = process.env.GNO_TREASURY_PACKAGE ?? 'gno.land/r/deployer/treasury';
+  let vaultBalanceBefore: number;
+  try {
+    const totalPayload = await rpc.qeval(treasuryPackage, 'Total()');
+    const total = parseLiveNumericAmount(totalPayload);
+    if (total === null || total < 0) {
+      return NextResponse.json(
+        { error: 'the treasury realm returned no usable live balance', code: 'MISSING_BALANCE' },
+        { status: 502 },
+      );
+    }
+    vaultBalanceBefore = total;
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message, code: 'MISSING_BALANCE' },
+      { status: 502 },
+    );
+  }
 
-  const expression = buildSimulateExpression(action, recipient, amount);
+  const expression = buildSimulateCheckExpression(
+    treasuryPackage,
+    agentAddr,
+    action,
+    recipient,
+    amount,
+    vaultBalanceBefore,
+  );
 
   try {
     const payload = await rpc.qeval(POLICY_PACKAGE, expression);

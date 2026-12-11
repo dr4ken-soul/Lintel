@@ -10,6 +10,7 @@ import { STATUTES, type StatuteSummary } from '@/lib/site';
 import type { CrossingReceipt, StatuteClause } from '@/lib/gno/queries';
 import { ArrowRight, ChevronDown, External, Ledger, Refresh, Statutes } from './icons';
 import { CountUp } from './count-up';
+import { parseLiveNumericAmount } from '@/lib/onyx/live';
 
 /**
  * A catalog of reference clause examples, with a preview dialog. These rows
@@ -250,7 +251,7 @@ export function LivingStatuteLedger({
                                     {receipt.height ? <>#<CountUp value={receipt.height} /></> : receipt.id}
                                   </span>
                                   <span className="text-[13px]">{receipt.action || 'crossing'}</span>
-                                  <span className="ledger-mono text-[var(--color-ink2)]"><CountUp value={Number(receipt.amount.replace(/[^0-9.-]/g, '')) || 0} /></span>
+                                  <span className="ledger-mono text-[var(--color-ink2)]">{parseLiveNumericAmount(receipt.amount) !== null ? <CountUp value={parseLiveNumericAmount(receipt.amount) ?? 0} /> : 'not available'}</span>
                                   <span className="ledger-mono text-[var(--color-ink2)]">{receipt.recipient}</span>
                                   <motion.span
                                     className={receipt.verdict === 'ALLOWED' ? 'stamp stamp-allowed' : 'stamp stamp-halted'}

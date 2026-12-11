@@ -17,6 +17,7 @@ export interface InspectPanelProps {
  * query the panel says so plainly instead of showing a verdict.
  */
 export function InspectPanel({ policyPackage, codeExecutionDisabled }: InspectPanelProps) {
+  const [agentAddr, setAgentAddr] = useState('');
   const [action, setAction] = useState('AgentPayout');
   const [recipient, setRecipient] = useState('gno.land/r/deployer/treasury');
   const [amount, setAmount] = useState('100000ugnot');
@@ -36,6 +37,7 @@ export function InspectPanel({ policyPackage, codeExecutionDisabled }: InspectPa
       }
       setResult(
         await dryRunCrossing({
+          agentAddr: agentAddr.trim(),
           action: action.trim(),
           recipient: recipient.trim(),
           amount: parsed,
@@ -63,6 +65,18 @@ export function InspectPanel({ policyPackage, codeExecutionDisabled }: InspectPa
           void runSimulation();
         }}
       >
+        <label className="block">
+          <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">Agent address</span>
+          <input
+            className="field mt-2"
+            value={agentAddr}
+            onChange={(event) => setAgentAddr(event.target.value)}
+            name="agentAddr"
+            placeholder="g1…"
+            required
+          />
+        </label>
+
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block">
             <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">Action</span>

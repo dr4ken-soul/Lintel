@@ -78,7 +78,7 @@ const PACKAGE_EXPECTATIONS = {
     render: true,
   },
   treasury: {
-    requiredFuncs: ['Deposit', 'AgentPayout', 'Total', 'Render'],
+    requiredFuncs: ['Deposit', 'AgentPayout', 'AgentRebalance', 'AgentUpdateConfig', 'DryRunAction', 'Total', 'Render'],
     qeval: { exprs: ['PolicyRealmPath'], json: false },
     render: true,
   },

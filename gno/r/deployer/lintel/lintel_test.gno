@@ -279,6 +279,53 @@ func TestCheckAndRecordEnforcesTheSlidingBlockWindow(cur realm, t *testing.T) {
 	}
 }
 
+func TestSimulateCheckWithSpentUsesExplicitWindowSpend(cur realm, t *testing.T) {
+	resetRealm()
+	agent := address("g1windowagent")
+	key := RegisterClause(
+		cur,
+		testRealm,
+		agent,
+		"window-cap",
+		"Window cap",
+		"WindowCap",
+		1000000,
+		100,
+		1000000,
+		0,
+		"",
+		"",
+		false,
+		"source",
+	)
+	if key == "" {
+		t.Fatal("the clause was not registered")
+	}
+
+	before := GetStatsJSON()
+	row := SimulateCheckWithSpent(testRealm, agent, "AgentPayout", address("g1payee"), 400000, 1000000, 800000)
+	if !strings.Contains(row, "result=HALTED") {
+		t.Fatalf("explicit window spend did not halt: %q", row)
+	}
+	if !strings.Contains(row, "code="+core.CodeWindowCapExceeded) {
+		t.Fatalf("unexpected window refusal: %q", row)
+	}
+	if GetStatsJSON() != before {
+		t.Fatal("the read-only simulation mutated policy state")
+	}
+}
+
+func TestSimulateCandidateClauseFailsClosedWithoutStatute(cur realm, t *testing.T) {
+	resetRealm()
+	row := SimulateCandidateClause(testRealm, address("g1missing"), "AgentPayout", address("g1payee"), 400000, 1000000, 800000)
+	if !strings.Contains(row, "result=HALTED") {
+		t.Fatalf("candidate simulation did not fail closed: %q", row)
+	}
+	if !strings.Contains(row, "code="+CodeNoStatute) {
+		t.Fatalf("candidate simulation did not expose the no-statute code: %q", row)
+	}
+}
+
 func TestCheckAndRecordRequiresADirectUserCall(cur realm, t *testing.T) {
 	resetRealm()
 	RegisterClause(
@@ -294,14 +341,18 @@ func TestCheckAndRecordRequiresADirectUserCall(cur realm, t *testing.T) {
 	}
 }
 
-func TestCheckAndRecordAllowsWhenNoStatuteExists(cur realm, t *testing.T) {
+func TestCheckAndRecordResultFailsClosedWhenNoStatuteExists(cur realm, t *testing.T) {
 	resetRealm()
-	ok, message := checkAndRecord(testRealm, testAgent, "AgentPayout", address("g1payee"), 10, 1000, "")
-	if !ok {
-		t.Fatalf("a crossing without a statute was refused: %s", message)
+	ok, message := CheckAndRecordResult(cur, testAgent, "AgentPayout", address("g1payee"), 10, 1000, "")
+	if ok {
+		t.Fatal("a crossing without a statute was allowed")
 	}
-	if len(receipts) != 1 || receipts[0].Verdict != "ALLOWED" {
-		t.Fatalf("the crossing was not recorded: %+v", receipts)
+	want := core.HaltPrefix + "no-statute:" + CodeNoStatute + ":"
+	if !strings.HasPrefix(message, want) {
+		t.Fatalf("halt message %q does not start with %q", message, want)
+	}
+	if len(receipts) != 0 || checks != 0 || allowed != 0 || halted != 0 {
+		t.Fatalf("the failed-closed check mutated policy state: receipts=%d checks=%d allowed=%d halted=%d", len(receipts), checks, allowed, halted)
 	}
 }
 
@@ -323,6 +374,24 @@ func TestCircuitBreakerRefusesEveryCrossing(cur realm, t *testing.T) {
 	ResetCircuitBreaker(cur, key, "manual start")
 	if ok, _ := checkAndRecord(testRealm, testAgent, "AgentPayout", address("g1payee"), 10, 1000, ""); !ok {
 		t.Fatal("the crossing was refused after the breaker was reset")
+	}
+}
+
+func TestRecordRefusalRejectsDirectUserMutation(cur realm, t *testing.T) {
+	resetRealm()
+	RegisterClause(
+		cur, testRealm, testAgent, "cap", "Cap", "AmountLimit",
+		1000000, 0, 0, 0, "", "", false, "src",
+	)
+	before := GetStatsJSON()
+	testing.SetRealm(testing.NewUserRealm(testAgent))
+	result := RecordRefusal(cross(cur), testAgent, "AgentPayout", address("g1payee"), 900, "cap", "forged refusal")
+	if !strings.Contains(result, CodeUnauthorizedPolicyMutation) {
+		t.Fatalf("the direct-user refusal was not rejected: %q", result)
+	}
+	after := GetStatsJSON()
+	if after != before {
+		t.Fatalf("the direct-user refusal mutated policy state: before=%s after=%s", before, after)
 	}
 }
 

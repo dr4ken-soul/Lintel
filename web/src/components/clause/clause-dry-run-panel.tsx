@@ -8,8 +8,10 @@ export interface AuditRow {
 }
 
 export function ClauseDryRunPanel({
+  agentAddr,
   action,
   recipient,
+  unlistedRecipient,
   amount,
   statuteId,
   effectiveClauseId,
@@ -17,14 +19,18 @@ export function ClauseDryRunPanel({
   busy,
   error,
   audit,
+  onAgentAddr,
   onAction,
   onRecipient,
+  onUnlistedRecipient,
   onAmount,
   onStatuteId,
   onRun,
 }: {
+  agentAddr: string;
   action: string;
   recipient: string;
+  unlistedRecipient: string;
   amount: string;
   statuteId: string;
   effectiveClauseId: string;
@@ -32,8 +38,10 @@ export function ClauseDryRunPanel({
   busy: boolean;
   error: string;
   audit: AuditRow | null;
+  onAgentAddr: (value: string) => void;
   onAction: (value: string) => void;
   onRecipient: (value: string) => void;
+  onUnlistedRecipient: (value: string) => void;
   onAmount: (value: string) => void;
   onStatuteId: (value: string) => void;
   onRun: () => void;
@@ -42,6 +50,10 @@ export function ClauseDryRunPanel({
     <div className="mt-7">
       <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">Dry-run a crossing</p>
       <div className="mt-3 grid gap-4 sm:grid-cols-2">
+        <label className="block">
+          <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">Agent address</span>
+          <input className="field mt-2" name="agentAddr" value={agentAddr} placeholder="g1…" onChange={(event) => onAgentAddr(event.target.value)} required />
+        </label>
         <label className="block">
           <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">Action</span>
           <input className="field mt-2" name="action" value={action} onChange={(event) => onAction(event.target.value)} />
@@ -54,6 +66,11 @@ export function ClauseDryRunPanel({
       <label className="mt-4 block">
         <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">Recipient</span>
         <input className="field mt-2" name="recipient" value={recipient} placeholder="gno.land/r/deployer/treasury" onChange={(event) => onRecipient(event.target.value)} />
+      </label>
+      <label className="mt-4 block">
+        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">Unlisted recipient</span>
+        <input className="field mt-2" name="unlistedRecipient" value={unlistedRecipient} placeholder="real live g1 address" onChange={(event) => onUnlistedRecipient(event.target.value)} />
+        <p className="mt-2 text-[12px] leading-relaxed text-[var(--color-ink2)]">Leave empty when no real unlisted address exists. The unlisted vector stays unknown and registration stays disabled.</p>
       </label>
       <label className="mt-4 block">
         <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">Clause under test</span>

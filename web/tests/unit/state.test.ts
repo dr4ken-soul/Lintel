@@ -17,14 +17,50 @@ describe('stateReducer', () => {
     expect(next.selectedStatuteId).toBe('single-outflow-cap');
   });
 
-  it('stores the network status and keeps the last good value on failure', () => {
-    const live = stateReducer(initialState, { type: 'network/status', payload: { state: 'live', blockHeight: 120, chainId: 'onyx-1' } });
-    expect(live.network.state).toBe('live');
-    expect(live.network.blockHeight).toBe(120);
+  it('leaves the height undefined before the first live reading', () => {
+    expect(initialState.network.blockHeight).toBeUndefined();
+    const failed = stateReducer(initialState, {
+      type: 'network/status',
+      payload: { state: 'offline', blockHeight: undefined, chainId: '' },
+    });
+    expect(failed.network.blockHeight).toBeUndefined();
+    expect(failed.network.state).toBe('offline');
+  });
 
-    const failed = stateReducer(live, { type: 'network/status', payload: { state: 'offline', blockHeight: 0, chainId: '' } });
+  it('keeps a last good height while the node is stale offline', () => {
+    const live = stateReducer(initialState, {
+      type: 'network/status',
+      payload: { state: 'live', blockHeight: 120, chainId: 'onyx-1' },
+    });
+    const failed = stateReducer(live, {
+      type: 'network/status',
+      payload: { state: 'offline', blockHeight: undefined, chainId: '' },
+    });
     expect(failed.network.state).toBe('offline');
     expect(failed.network.blockHeight).toBe(120);
+  });
+
+  it('marks repeated offline readings stale until a new live reading', () => {
+    const live = stateReducer(initialState, {
+      type: 'network/status',
+      payload: { state: 'live', blockHeight: 120, chainId: 'onyx-1' },
+    });
+    const offline = stateReducer(live, {
+      type: 'network/status',
+      payload: { state: 'offline', blockHeight: undefined, chainId: '' },
+    });
+    expect(offline.network.stale).toBe(true);
+    const repeated = stateReducer(offline, {
+      type: 'network/status',
+      payload: { state: 'offline', blockHeight: undefined, chainId: '' },
+    });
+    expect(repeated.network.stale).toBe(true);
+    const recovered = stateReducer(repeated, {
+      type: 'network/status',
+      payload: { state: 'live', blockHeight: 121, chainId: 'onyx-1' },
+    });
+    expect(recovered.network.stale).toBe(false);
+    expect(recovered.network.blockHeight).toBe(121);
   });
 
   it('records the wallet connection state', () => {

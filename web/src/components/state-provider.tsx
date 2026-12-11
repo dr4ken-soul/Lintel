@@ -48,7 +48,7 @@ export function StateProvider({ children }: { children: ReactNode }) {
           type: 'network/status',
           payload: {
             state: json.network?.state === 'live' ? 'live' : 'offline',
-            blockHeight: json.network?.blockHeight ?? 0,
+            blockHeight: json.network?.blockHeight,
             chainId: json.network?.chainId ?? '',
             realmPackage: json.realm?.package ?? '',
             codeExecutionDisabled: json.realm?.codeExecutionDisabled ?? false,
@@ -56,7 +56,7 @@ export function StateProvider({ children }: { children: ReactNode }) {
         });
       } catch {
         if (!cancelled) {
-          dispatch({ type: 'network/status', payload: { state: 'offline', blockHeight: 0, chainId: '' } });
+          dispatch({ type: 'network/status', payload: { state: 'offline', blockHeight: undefined, chainId: '' } });
         }
       }
     }

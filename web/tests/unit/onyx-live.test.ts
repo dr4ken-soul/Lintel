@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildDryRunExpression,
-  buildSimulateExpression,
   gnoString,
   parseAmount,
   parseAuditRows,
-  parseOperationalVerdicts,
+  parseOperationalVerdict,
   parseTreasuryRender,
+  parseLiveNumericAmount,
+  readTreasuryTotal,
 } from '@/lib/onyx/live';
 
 describe('the crossing simulator helpers', () => {
@@ -20,15 +20,6 @@ describe('the crossing simulator helpers', () => {
 
   it('escapes a string for a Gno literal', () => {
     expect(gnoString('a"b')).toBe('"a\\"b"');
-  });
-
-  it('builds the expressions the realms expose', () => {
-    expect(buildSimulateExpression('AgentPayout', 'g1abc', 1000)).toBe(
-      'SimulateCheck("AgentPayout","g1abc",1000)',
-    );
-    expect(buildDryRunExpression('AgentPayout', 'g1abc', 1000)).toBe(
-      'DryRunAction("AgentPayout","g1abc",1000)',
-    );
   });
 
   it('parses the audit rows the policy realm prints', () => {
@@ -59,28 +50,23 @@ describe('the crossing simulator helpers', () => {
     expect(parseAuditRows('nothing here')).toEqual([]);
   });
 
-  it('parses the operational verdicts the treasury realm prints', () => {
+  it('parses the strict operational verdict the treasury realm prints', () => {
     const payload = JSON.stringify({
       action: 'AgentPayout',
       recipient: 'g1abc',
       amount: '1000ugnot',
-      verdicts: [
-        {
-          clause: 'authorized-callers',
-          kind: 'RealmHopAllowlist',
-          allowed: true,
-          code: '',
-          reason: 'realm may cross the gate',
-        },
-      ],
+      allowed: true,
+      code: '',
+      reason: 'the action is allowed',
     });
-    const verdicts = parseOperationalVerdicts(payload);
-    expect(verdicts).toHaveLength(1);
-    expect(verdicts[0]?.allowed).toBe(true);
+    const verdict = parseOperationalVerdict(payload);
+    expect(verdict?.allowed).toBe(true);
+    expect(verdict?.reason).toBe('the action is allowed');
   });
 
-  it('returns no operational verdict for an unusable document', () => {
-    expect(parseOperationalVerdicts('not json')).toEqual([]);
+  it('rejects an unusable operational document', () => {
+    expect(parseOperationalVerdict('not json')).toBeNull();
+    expect(parseOperationalVerdict('{"allowed":"true"}')).toBeNull();
   });
 });
 
@@ -119,4 +105,22 @@ describe('the treasury render parser', () => {
     expect(parsed.payouts).toBeNull();
     expect(parsed.allowedCallers).toEqual([]);
   });
+
+  it('does not turn an empty treasury balance payload into zero', async () => {
+    const rpc = {
+      async qeval() {
+        return '';
+      },
+    } as never;
+
+    expect(await readTreasuryTotal(rpc, 'gno.land/r/deployer/treasury')).toBeNull();
+  });
+
+
+  it('rejects an empty live numeric amount', () => {
+    expect(parseLiveNumericAmount('')).toBeNull();
+    expect(parseLiveNumericAmount('   ')).toBeNull();
+    expect(parseLiveNumericAmount('100000ugnot')).toBe(100000);
+  });
+
 });

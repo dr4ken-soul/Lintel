@@ -31,10 +31,10 @@ export function VaultVerdict({ result }: { result: DryRunResult }) {
       {result.verdict.operational.length > 0 ? (
         <ul className="mt-4 space-y-2">
           {result.verdict.operational.map((verdict, index) => (
-            <li key={`${verdict.clause}-${index}`} className="flex flex-wrap items-baseline gap-3">
-              <span className="ledger-mono text-[13px]">{verdict.clause || 'vault'}</span>
-              <span className="ledger-mono text-[12px] text-[var(--color-ink2)]">{verdict.kind}</span>
+            <li key={`${verdict.code}-${index}`} className="flex flex-wrap items-baseline gap-3">
+              <span className="ledger-mono text-[13px]">vault</span>
               <span className={verdict.allowed ? 'stamp stamp-allowed' : 'stamp stamp-halted'}>{verdict.allowed ? 'ALLOWED' : 'HALTED'}</span>
+              {verdict.code ? <span className="ledger-mono text-[12px] text-[var(--color-ink2)]">{verdict.code}</span> : null}
               {verdict.reason ? <span className="text-[13px] text-[var(--color-ink2)]">{verdict.reason}</span> : null}
             </li>
           ))}

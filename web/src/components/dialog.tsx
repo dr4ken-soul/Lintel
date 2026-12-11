@@ -58,8 +58,9 @@ export function Dialog({ open, title, description, onClose, children }: DialogPr
           <h2 className="font-display text-[26px] leading-tight tracking-[-0.01em]">{title}</h2>
           {description ? <p className="mt-2 text-[14px] leading-relaxed text-[var(--color-ink2)]">{description}</p> : null}
         </div>
-        <button type="button" onClick={onClose} className="btn btn-ghost min-h-[36px] px-3" aria-label="Close dialog">
+        <button type="button" onClick={onClose} className="btn btn-ghost min-h-[36px] gap-2 px-3" aria-label="Close dialog">
           <Close className="h-4 w-4" />
+          <span>Close</span>
         </button>
       </div>
       {children ? <div className="mt-6">{children}</div> : null}
@@ -102,10 +103,10 @@ export function ReceiptDialog({ receipt, dispatch, closeReceipt }: {
       dispatch({
         type: 'receipt/status',
         payload: result.status === 'confirmed'
-          ? { status: 'confirmed', hash: result.hash, height: result.height ?? 0, error: '' }
+          ? { status: 'confirmed', hash: result.hash, height: result.height, error: '' }
           : result.status === 'halted'
-            ? { status: 'halted', hash, height: result.height ?? 0, haltReason: result.reason, error: '' }
-            : { status: 'error', hash, height: result.height ?? 0, error: result.reason },
+            ? { status: 'halted', hash, height: result.height, haltReason: result.reason, error: '' }
+            : { status: 'error', hash, height: result.height, error: result.reason },
       });
     } catch (error) {
       dispatch({ type: 'receipt/status', payload: { status: 'error', error: (error as Error).message } });

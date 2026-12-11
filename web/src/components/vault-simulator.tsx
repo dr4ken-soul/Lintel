@@ -21,6 +21,7 @@ interface Props {
  */
 export function VaultSimulator({ treasuryPackage, policyPackage }: Props) {
   const { openReceipt } = useLintel();
+  const [agentAddr, setAgentAddr] = useState('');
   const [action, setAction] = useState('AgentPayout');
   const [recipient, setRecipient] = useState('');
   const [amount, setAmount] = useState('100000ugnot');
@@ -41,11 +42,16 @@ export function VaultSimulator({ treasuryPackage, policyPackage }: Props) {
         setError('the amount must be a positive integer in ugnot');
         return;
       }
+      if (!agentAddr.trim()) {
+        setError('a crossing needs the agent address');
+        return;
+      }
       if (!recipient.trim()) {
         setError('a crossing needs a recipient');
         return;
       }
       const dry = await dryRunCrossing({
+        agentAddr: agentAddr.trim(),
         action: action.trim(),
         recipient: recipient.trim(),
         amount: parsed,
@@ -67,9 +73,9 @@ export function VaultSimulator({ treasuryPackage, policyPackage }: Props) {
       network: 'onyx-1',
       rpcUrl: ONYX_RPC_URL,
       gnowebUrl: ONYX_GNOWEB_URL,
-      pkgPath: policyPackage,
-      func: 'CheckAndRecord',
-      args: [action.trim(), recipient.trim(), String(parsed), result.clauseId],
+      pkgPath: treasuryPackage,
+      func: 'AgentPayout',
+      args: [agentAddr.trim(), recipient.trim(), String(parsed)],
       gasFee: '4000ugnot',
       gasWanted: 4_000_000,
       deposit: '0ugnot',
@@ -84,6 +90,10 @@ export function VaultSimulator({ treasuryPackage, policyPackage }: Props) {
       </div>
 
       <form className="mt-6 grid gap-4 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void runDryRun(); }}>
+        <label className="block">
+          <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">Agent address</span>
+          <input className="field mt-2" value={agentAddr} onChange={(event) => setAgentAddr(event.target.value)} name="agentAddr" placeholder="g1…" required />
+        </label>
         <label className="block">
           <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">Action</span>
           <input className="field mt-2" value={action} onChange={(event) => setAction(event.target.value)} name="action" required />

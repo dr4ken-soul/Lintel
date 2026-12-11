@@ -95,7 +95,7 @@ export function LivingStatuteHome({
             </button>
             <p className="ledger-mono text-[var(--color-ink2)]">
               {stats
-                ? <><CountUp value={stats.checks ?? 0} /> checks · <CountUp value={stats.allowed ?? 0} /> allowed · <CountUp value={stats.halted ?? 0} /> halted</>
+                ? <>{stats.checks === null || stats.checks === undefined ? 'not available' : <CountUp value={stats.checks} />} checks · {stats.allowed === null || stats.allowed === undefined ? 'not available' : <CountUp value={stats.allowed} />} allowed · {stats.halted === null || stats.halted === undefined ? 'not available' : <CountUp value={stats.halted} />} halted</>
                 : 'Realm counters unavailable'}
             </p>
             {stats?.breakerTripped ? <span className="stamp stamp-halted">Circuit breaker tripped</span> : null}

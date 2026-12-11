@@ -28,22 +28,22 @@ export function CountUp({
   value,
   durationMs = DEFAULT_DURATION_MS,
   className,
-  format = (current) => Math.round(current).toLocaleString('en-US'),
+  format = (current) => current.toLocaleString('en-US', { maximumFractionDigits: 20 }),
 }: CountUpProps) {
-  const safeValue = Number.isFinite(value) ? value : 0;
+  const safeValue = Number.isFinite(value) ? value : null;
   const [displayValue, setDisplayValue] = useState(0);
   const previousValue = useRef(0);
 
   useEffect(() => {
     if (durationMs <= 0 || typeof window === 'undefined') {
-      previousValue.current = safeValue;
-      setDisplayValue(safeValue);
+      previousValue.current = safeValue ?? 0;
+      setDisplayValue(safeValue ?? 0);
       return;
     }
 
     const from = previousValue.current;
-    const to = safeValue;
-    previousValue.current = value;
+    const to = safeValue ?? 0;
+    previousValue.current = to;
 
     if (from === to) {
       setDisplayValue(to);
@@ -66,11 +66,11 @@ export function CountUp({
   return (
     <span
       className={className}
-      aria-label={format(safeValue)}
+      aria-label={safeValue === null ? 'not available' : format(safeValue)}
       data-testid="count-up"
-      data-value={safeValue}
+      data-value={safeValue === null ? 'unavailable' : safeValue}
     >
-      {format(displayValue)}
+      {safeValue === null ? 'not available' : format(displayValue)}
     </span>
   );
 }

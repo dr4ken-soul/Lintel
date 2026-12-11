@@ -6,6 +6,7 @@ import { useLintel } from './state-provider';
 import { ClauseDryRunPanel, type AuditRow } from './clause/clause-dry-run-panel';
 import { ClauseRegisterPanel } from './clause/clause-register-panel';
 import { ONYX_GNOWEB_URL, ONYX_RPC_URL } from '@/lib/wallet/receipt';
+import { candidateEvaluated, type CanonicalAttempt } from '@/lib/candidate-evaluation';
 import type {
   ApiErrorBody,
   CompileRequestBody,
@@ -255,6 +256,18 @@ export function RedteamAttacks({ result }: { result: RedteamResponseBody }) {
   );
 }
 
+export function candidateEvaluationStatus(
+  attempts: CanonicalAttempt[],
+  verified: boolean,
+): string {
+  if (verified) return '7 canonical attempts verified';
+  if (attempts.length === 0) return 'canonical evaluation not run';
+  const definite = attempts.filter(
+    (attempt) => attempt.verdict === 'ALLOWED' || attempt.verdict === 'HALTED',
+  ).length;
+  return `${definite} of ${attempts.length} canonical attempts verified`;
+}
+
 export interface ComposerProps {
   policyPackage: string;
   treasuryPackage: string;
@@ -278,13 +291,17 @@ export function ClauseComposer({ policyPackage, knownClauseIds, onTrace }: Compo
   const [redteamError, setRedteamError] = useState('');
   const [redteaming, setRedteaming] = useState(false);
   const [attackCount, setAttackCount] = useState(DEFAULT_ATTACK_COUNT);
+  const [agentAddr, setAgentAddr] = useState('');
   const [action, setAction] = useState('AgentPayout');
   const [recipient, setRecipient] = useState('');
+  const [unlistedRecipient, setUnlistedRecipient] = useState('');
   const [amount, setAmount] = useState('100000ugnot');
   const [statuteId, setStatuteId] = useState('');
   const [audit, setAudit] = useState<AuditRow | null>(null);
   const [inspectError, setInspectError] = useState('');
   const [inspecting, setInspecting] = useState(false);
+  const [candidateAttempts, setCandidateAttempts] = useState<CanonicalAttempt[]>([]);
+  const [candidateVerified, setCandidateVerified] = useState(false);
 
   const effectiveClauseId = clauseId.trim() || DEFAULT_COMPILE_CLAUSE_ID;
 
@@ -296,6 +313,8 @@ export function ClauseComposer({ policyPackage, knownClauseIds, onTrace }: Compo
         compileRequestBody({ rule, target: realm, func, clauseId: effectiveClauseId, network }),
       );
       setArtifact(result);
+      setCandidateAttempts([]);
+      setCandidateVerified(false);
       setAttacks(null);
       setRedteamError('');
     } catch (caught) {
@@ -332,7 +351,7 @@ export function ClauseComposer({ policyPackage, knownClauseIds, onTrace }: Compo
       const response = await fetch('/api/inspect', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action, recipient, amount, statuteId: statuteId.trim() || effectiveClauseId || knownClauseIds[0] || '' }),
+        body: JSON.stringify({ agentAddr: agentAddr.trim(), action, recipient, amount, statuteId: statuteId.trim() || effectiveClauseId || knownClauseIds[0] || '' }),
       });
       const json = (await response.json()) as { ok?: boolean; result?: AuditRow; error?: string };
       if (!response.ok || !json.ok || !json.result) {
@@ -341,6 +360,30 @@ export function ClauseComposer({ policyPackage, knownClauseIds, onTrace }: Compo
       }
       const row = json.result;
       setAudit(row);
+
+      const candidateResponse = await fetch('/api/candidate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          agentAddr: agentAddr.trim(),
+          allowlistedRecipient: recipient.trim(),
+          unlistedRecipient: unlistedRecipient.trim(),
+        }),
+      });
+      const candidateJson = (await candidateResponse.json()) as {
+        ok?: boolean;
+        attempts?: CanonicalAttempt[];
+        candidateEvaluated?: boolean;
+        error?: string;
+      };
+      if (!candidateResponse.ok || !candidateJson.ok || !candidateJson.attempts) {
+        setCandidateAttempts([]);
+        setCandidateVerified(false);
+        throw new Error(candidateJson.error ?? 'the canonical candidate evaluation failed');
+      }
+      setCandidateAttempts(candidateJson.attempts);
+      setCandidateVerified(candidateEvaluated(candidateJson.attempts));
+
       onTrace({
         id: `dry-${Date.now()}`,
         source: 'simulated',
@@ -358,7 +401,7 @@ export function ClauseComposer({ policyPackage, knownClauseIds, onTrace }: Compo
     } finally {
       setInspecting(false);
     }
-  }, [action, recipient, amount, statuteId, effectiveClauseId, knownClauseIds, onTrace]);
+  }, [agentAddr, action, recipient, unlistedRecipient, amount, statuteId, effectiveClauseId, knownClauseIds, onTrace]);
 
   const registerArgs = useMemo(
     () => (artifact ? registrationArgs(effectiveClauseId, artifact.gno, artifact.params, func) : []),
@@ -420,8 +463,8 @@ export function ClauseComposer({ policyPackage, knownClauseIds, onTrace }: Compo
                   Compile a rule above to see the generated Gno the realm will evaluate.
                 </p>
               )}
-              <ClauseDryRunPanel action={action} recipient={recipient} amount={amount} statuteId={statuteId} effectiveClauseId={effectiveClauseId} knownClauseIds={knownClauseIds} busy={inspecting} error={inspectError} audit={audit} onAction={setAction} onRecipient={setRecipient} onAmount={setAmount} onStatuteId={setStatuteId} onRun={() => void dryRun()} />
-              <ClauseRegisterPanel preview={callPreview} onRegister={register} canRegister={Boolean(artifact && registerArgs.length > 0)} />
+              <ClauseDryRunPanel agentAddr={agentAddr} action={action} recipient={recipient} unlistedRecipient={unlistedRecipient} amount={amount} statuteId={statuteId} effectiveClauseId={effectiveClauseId} knownClauseIds={knownClauseIds} busy={inspecting} error={inspectError} audit={audit} onAgentAddr={setAgentAddr} onAction={setAction} onRecipient={setRecipient} onUnlistedRecipient={setUnlistedRecipient} onAmount={setAmount} onStatuteId={setStatuteId} onRun={() => void dryRun()} />
+              <ClauseRegisterPanel preview={callPreview} onRegister={register} canRegister={Boolean(artifact && registerArgs.length > 0 && candidateVerified)} evaluationStatus={candidateEvaluationStatus(candidateAttempts, candidateVerified)} />
             </div>
           ) : (
             <div role="tabpanel" className="pt-5">

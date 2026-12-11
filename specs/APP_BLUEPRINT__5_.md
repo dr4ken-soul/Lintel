@@ -228,7 +228,7 @@ Component rules: server components by default; `"use client"` only where state/e
 
 ## 9. Visual and motion linkage
 - All motion durations/easings are CSS variables in `globals.css`; the `motion` library uses the same token values so CSS and JS animations stay in lockstep. Motion is always on: no reduce-motion toggle and no OS `prefers-reduced-motion` short-circuit (user decision, 2026-12-05).
-- Strict numeral integrity is enforced by a `ChainNumber` component: renders `value.toLocaleString('en-US')` once; no animation props allowed (lint rule: `ChainNumber` must not receive `animate`).
+- Strict numeral integrity is enforced by a `CountUp` component: verified live numeric values animate from zero to the exact final value over 480ms; missing, malformed, or non-finite values render an explicit unavailable state; hashes and non-numeric identifiers never animate.
 - Verdicts always render through `<Stamp tone icon label>` so color + icon + text stay coupled.
 
 ---

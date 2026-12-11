@@ -260,7 +260,7 @@ func reserveFloor(balance int64, bps int64) int64 {
 	if bps >= 10000 {
 		return balance
 	}
-	return balance / 10000 * bps + balance%10000*bps/10000
+	return balance/10000*bps + balance%10000*bps/10000
 }
 
 func refusal(clause ClauseSpec, code string, reason string, remaining int64) Verdict {
