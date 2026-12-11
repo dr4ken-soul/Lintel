@@ -4,6 +4,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { buildGnokeyCommand, buildGnomcpInvocation, gnowebTransactionUrl, pollTransaction } from '@/lib/wallet/receipt';
 import { adenaChainId, broadcastAdena, connectAdena, switchAdenaNetwork } from '@/lib/wallet/adena-runtime';
 import { Close } from './icons';
+import { CountUp } from './count-up';
 
 export interface DialogProps {
   open: boolean;
@@ -177,7 +178,7 @@ export function ReceiptDialog({ receipt, dispatch, closeReceipt }: {
         <div className="mt-5 border border-[var(--color-rule)] p-4" data-testid="receipt-confirmed">
           <p className="stamp stamp-allowed">Confirmed</p>
           <p className="ledger-mono mt-3 text-[12px] break-all">{receipt.hash}</p>
-          <p className="mt-2 text-[13px]">Block {receipt.height}</p>
+          <p className="mt-2 text-[13px]">Block <CountUp value={receipt.height} /></p>
           <a className="ledger-mono mt-2 inline-block text-[12px] underline" href={gnowebTransactionUrl(receipt.hash, action.gnowebUrl)} target="_blank" rel="noreferrer">View on gnoweb</a>
         </div>
       ) : null}

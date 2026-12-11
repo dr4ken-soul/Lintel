@@ -9,6 +9,7 @@ import { predicateSource, ruleText } from './clause-predicate';
 import { STATUTES, type StatuteSummary } from '@/lib/site';
 import type { CrossingReceipt, StatuteClause } from '@/lib/gno/queries';
 import { ArrowRight, ChevronDown, External, Ledger, Refresh, Statutes } from './icons';
+import { CountUp } from './count-up';
 
 /**
  * A catalog of reference clause examples, with a preview dialog. These rows
@@ -246,10 +247,10 @@ export function LivingStatuteLedger({
                               {deciding.map((receipt, receiptIndex) => (
                                 <li key={`${receipt.id}-${receiptIndex}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                                   <span className="ledger-mono text-[var(--color-ink2)]">
-                                    {receipt.height ? `#${receipt.height}` : receipt.id}
+                                    {receipt.height ? <>#<CountUp value={receipt.height} /></> : receipt.id}
                                   </span>
                                   <span className="text-[13px]">{receipt.action || 'crossing'}</span>
-                                  <span className="ledger-mono text-[var(--color-ink2)]">{receipt.amount}</span>
+                                  <span className="ledger-mono text-[var(--color-ink2)]"><CountUp value={Number(receipt.amount.replace(/[^0-9.-]/g, '')) || 0} /></span>
                                   <span className="ledger-mono text-[var(--color-ink2)]">{receipt.recipient}</span>
                                   <motion.span
                                     className={receipt.verdict === 'ALLOWED' ? 'stamp stamp-allowed' : 'stamp stamp-halted'}

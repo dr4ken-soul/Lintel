@@ -6,6 +6,7 @@ import { ClauseComposer } from './clause-composer';
 import { CrossingTraceRail, type CrossingTrace } from './crossing-ledger';
 import { LivingStatuteLedger } from './statute-explorer';
 import type { CrossingReceipt, RealmStats, StatuteClause } from '@/lib/gno/queries';
+import { CountUp } from './count-up';
 
 export interface LivingStatuteHomeProps {
   clauses: StatuteClause[];
@@ -94,7 +95,7 @@ export function LivingStatuteHome({
             </button>
             <p className="ledger-mono text-[var(--color-ink2)]">
               {stats
-                ? `${stats.checks} checks · ${stats.allowed} allowed · ${stats.halted} halted`
+                ? <><CountUp value={stats.checks ?? 0} /> checks · <CountUp value={stats.allowed ?? 0} /> allowed · <CountUp value={stats.halted ?? 0} /> halted</>
                 : 'Realm counters unavailable'}
             </p>
             {stats?.breakerTripped ? <span className="stamp stamp-halted">Circuit breaker tripped</span> : null}

@@ -73,7 +73,7 @@ const PACKAGE_EXPECTATIONS = {
     render: false,
   },
   policy: {
-    requiredFuncs: ['RegisterClause', 'CheckAndRecord', 'GetStatuteJSON', 'GetReceiptsJSON', 'Render'],
+    requiredFuncs: ['RegisterClause', 'CheckAndRecord', 'CheckAndRecordResult', 'SimulateCheck', 'SimulateCheckWithSpent', 'SimulateCandidateClause', 'GetStatuteJSON', 'GetReceiptsJSON', 'Render'],
     qeval: { exprs: ['GetStatuteJSON()', 'GetReceiptsJSON()', 'GetStatsJSON()'], json: true },
     render: true,
   },

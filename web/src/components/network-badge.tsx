@@ -2,6 +2,7 @@
 
 import { useLintel } from './state-provider';
 import { OctagonHalt, ShieldCheck, Info } from './icons';
+import { CountUp } from './count-up';
 
 /**
  * Live Onyx reachability badge.
@@ -25,7 +26,7 @@ export function NetworkBadge() {
       <StatusIcon className="h-3.5 w-3.5" />
       {label}
       {networkState === 'live' && blockHeight ? (
-        <span className="font-mono normal-case tracking-normal">#{blockHeight}</span>
+        <span className="font-mono normal-case tracking-normal">#<CountUp value={blockHeight} /></span>
       ) : null}
     </span>
   );

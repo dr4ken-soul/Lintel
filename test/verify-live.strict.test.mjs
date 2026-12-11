@@ -66,6 +66,10 @@ const QFUNCS = {
   [POLICY]: [
     'RegisterClause',
     'CheckAndRecord',
+    'CheckAndRecordResult',
+    'SimulateCheck',
+    'SimulateCheckWithSpent',
+    'SimulateCandidateClause',
     'GetStatuteJSON',
     'GetReceiptsJSON',
     'GetStatsJSON',

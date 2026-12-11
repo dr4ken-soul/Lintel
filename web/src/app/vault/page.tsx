@@ -3,6 +3,7 @@ import { CrossingLedger, CrossingTraceRail, type CrossingTrace } from '@/compone
 import { RedTeamArena } from '@/components/redteam-arena';
 import { StatuteExplorer } from '@/components/statute-explorer';
 import { VaultSimulator } from '@/components/vault-simulator';
+import { CountUp } from '@/components/count-up';
 import { loadDeploymentPlan } from '@/lib/deployment';
 import { OnyxRpc } from '@/lib/gno/client';
 import { readNodeStatus, readPolicyRealm, readTreasuryTelemetry } from '@/lib/onyx/live';
@@ -68,9 +69,9 @@ export default async function VaultPage() {
       <div className="mt-8 grid gap-6 md:grid-cols-4">
         {[
           { label: 'Node', value: live ? 'Onyx live' : 'Unreachable' },
-          { label: 'Block height', value: node.blockHeight ? String(node.blockHeight) : 'not available' },
-          { label: 'Checks', value: stats?.checks === null || stats?.checks === undefined ? 'not available' : String(stats.checks) },
-          { label: 'Halted', value: stats?.halted === null || stats?.halted === undefined ? 'not available' : String(stats.halted) },
+          { label: 'Block height', value: node.blockHeight ? <CountUp value={node.blockHeight} /> : 'not available' },
+          { label: 'Checks', value: stats?.checks === null || stats?.checks === undefined ? 'not available' : <CountUp value={stats.checks} /> },
+          { label: 'Halted', value: stats?.halted === null || stats?.halted === undefined ? 'not available' : <CountUp value={stats.halted} /> },
         ].map((item) => (
           <div key={item.label} className="sheet px-5 py-4">
             <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
@@ -206,19 +207,19 @@ export default async function VaultPage() {
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Checks
                 </dt>
-                <dd className="ledger-mono mt-1">{stats?.checks === null || stats?.checks === undefined ? 'not available' : String(stats.checks)}</dd>
+                <dd className="ledger-mono mt-1">{stats?.checks === null || stats?.checks === undefined ? 'not available' : <CountUp value={stats.checks} />}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Allowed
                 </dt>
-                <dd className="ledger-mono mt-1">{stats?.allowed === null || stats?.allowed === undefined ? 'not available' : String(stats.allowed)}</dd>
+                <dd className="ledger-mono mt-1">{stats?.allowed === null || stats?.allowed === undefined ? 'not available' : <CountUp value={stats.allowed} />}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
                   Halted
                 </dt>
-                <dd className="ledger-mono mt-1">{stats?.halted === null || stats?.halted === undefined ? 'not available' : String(stats.halted)}</dd>
+                <dd className="ledger-mono mt-1">{stats?.halted === null || stats?.halted === undefined ? 'not available' : <CountUp value={stats.halted} />}</dd>
               </div>
               <div>
                 <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">
@@ -239,7 +240,7 @@ export default async function VaultPage() {
                   Active clauses
                 </dt>
                 <dd className="ledger-mono mt-1">
-                  {policy ? String(policy.statutes.filter((clause) => clause.enabled).length) : 'not available'}
+                  {policy ? <CountUp value={policy.statutes.filter((clause) => clause.enabled).length} /> : 'not available'}
                 </dd>
               </div>
             </dl>

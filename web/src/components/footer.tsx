@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { NAV_ITEMS } from '@/lib/site';
 import { useLintel } from './state-provider';
 import { OctagonHalt, ShieldCheck, Info } from './icons';
+import { CountUp } from './count-up';
 
 /**
  * Footer with a live colophon.
@@ -72,7 +73,7 @@ export function Footer() {
           </span>
           <ul className="mt-4 space-y-2 font-mono text-[12px] text-[var(--color-ink2)]">
             <li>Chain · {chainId || 'not available'}</li>
-            <li>Height · {networkState === 'live' && blockHeight ? blockHeight : 'unknown'}</li>
+            <li>Height · {networkState === 'live' && blockHeight ? <CountUp value={blockHeight} /> : 'unknown'}</li>
             <li>Realm · {realmPackage || 'not available'}</li>
             <li>Type · Newsreader / Instrument Sans / JetBrains Mono</li>
           </ul>
