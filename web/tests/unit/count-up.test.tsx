@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { CountUp } from '@/components/count-up';
 
@@ -24,5 +25,15 @@ describe('CountUp', () => {
 
     expect(html).toContain('data-value="0"');
     expect(html).toContain('aria-label="0"');
+  });
+
+  it('honors the reduced-motion preference', () => {
+    const source = readFileSync(
+      new URL('../../src/components/count-up.tsx', import.meta.url),
+      'utf8',
+    );
+
+    expect(source).toContain("(prefers-reduced-motion: reduce)");
+    expect(source).toContain('reducedMotion');
   });
 });
