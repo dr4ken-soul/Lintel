@@ -35,8 +35,7 @@ export function CountUp({
   const previousValue = useRef(0);
 
   useEffect(() => {
-    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-    if (durationMs <= 0 || reducedMotion || typeof window === 'undefined') {
+    if (durationMs <= 0 || typeof window === 'undefined') {
       previousValue.current = safeValue;
       setDisplayValue(safeValue);
       return;
