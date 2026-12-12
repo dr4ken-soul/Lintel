@@ -115,8 +115,9 @@ import_deployer_key() {
   [ -n "${KEYBASE_DIR:-}" ] || die "make_temp_keybase must run first"
 
   local out rc
-  # gnokey asks for password, password repeat, then the recovery phrase.
-  out="$(printf '\n\n%s\n' "$GNO_DEPLOYER_MNEMONIC" |
+  # gnokey v1.8 asks for the recovery phrase first, then the encryption
+  # password and its confirmation. The mnemonic is piped on stdin only.
+  out="$(printf '%s\n\n\n' "$GNO_DEPLOYER_MNEMONIC" |
     gnokey add --recover "$KEY_NAME" --home "$KEYBASE_DIR" -insecure-password-stdin -quiet 2>&1)" || rc=$?
   if [ "${rc:-0}" -ne 0 ]; then
     scrub "$out" >&2
