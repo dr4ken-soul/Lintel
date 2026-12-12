@@ -23,7 +23,7 @@ export LINTEL_ROOT
 # bounds an operator may move inside. A value outside a range is refused
 # before anything is signed.
 LINTEL_DEPLOY_GAS_FEE_DEFAULT="5000ugnot"
-LINTEL_DEPLOY_GAS_WANTED_DEFAULT="5000000"
+LINTEL_DEPLOY_GAS_WANTED_DEFAULT="70000000"
 LINTEL_CALL_GAS_FEE_DEFAULT="2000ugnot"
 LINTEL_CALL_GAS_WANTED_DEFAULT="2000000"
 LINTEL_MAX_DEPOSIT_DEFAULT="1000000ugnot"
@@ -32,6 +32,8 @@ LINTEL_GAS_FEE_MIN="1000ugnot"
 LINTEL_GAS_FEE_MAX="100000ugnot"
 LINTEL_GAS_WANTED_MIN="500000"
 LINTEL_GAS_WANTED_MAX="20000000"
+LINTEL_DEPLOY_GAS_WANTED_MIN="5000000"
+LINTEL_DEPLOY_GAS_WANTED_MAX="100000000"
 LINTEL_MAX_DEPOSIT_MIN="0ugnot"
 LINTEL_MAX_DEPOSIT_MAX="10000000ugnot"
 
@@ -244,12 +246,12 @@ validate_gas_fee() {
 }
 
 validate_gas_wanted() {
-  local wanted="$1"
+  local wanted="$1" min="${2:-$LINTEL_GAS_WANTED_MIN}" max="${3:-$LINTEL_GAS_WANTED_MAX}"
   case "$wanted" in
     ''|*[!0-9]*) die "gas wanted is not a number: $wanted" ;;
   esac
-  if [ "$wanted" -lt "$LINTEL_GAS_WANTED_MIN" ] || [ "$wanted" -gt "$LINTEL_GAS_WANTED_MAX" ]; then
-    die "gas wanted $wanted is outside the approved range ${LINTEL_GAS_WANTED_MIN}..${LINTEL_GAS_WANTED_MAX}"
+  if [ "$wanted" -lt "$min" ] || [ "$wanted" -gt "$max" ]; then
+    die "gas wanted $wanted is outside the approved range $min..$max"
   fi
 }
 
@@ -341,7 +343,7 @@ deploy_package() {
   local wanted="${GNO_DEPLOY_GAS_WANTED:-$LINTEL_DEPLOY_GAS_WANTED_DEFAULT}"
   local deposit="${GNO_MAX_DEPOSIT:-$LINTEL_MAX_DEPOSIT_DEFAULT}"
   validate_gas_fee "$fee"
-  validate_gas_wanted "$wanted"
+  validate_gas_wanted "$wanted" "$LINTEL_DEPLOY_GAS_WANTED_MIN" "$LINTEL_DEPLOY_GAS_WANTED_MAX"
   validate_max_deposit "$deposit"
 
   local -a args=(

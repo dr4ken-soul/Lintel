@@ -213,7 +213,7 @@ test('deploy-onyx.sh broadcasts three packages under the deployer address', asyn
   assert.doesNotMatch(log, /gno\.land\/[pr]\/deployer\//);
   // the approved gas and deposit values are used
   assert.match(log, /-gas-fee 5000ugnot/);
-  assert.match(log, /-gas-wanted 5000000/);
+  assert.match(log, /-gas-wanted 70000000/);
   assert.match(log, /-max-deposit 1000000ugnot/);
   // the keybase path may appear in argv (it is not a secret) but the directory
   // must be gone once the script exits
