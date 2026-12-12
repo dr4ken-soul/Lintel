@@ -75,6 +75,9 @@ load_env_file() {
       \"*\") val="${val#\"}"; val="${val%\"}" ;;
       \'*\') val="${val#\'}"; val="${val%\'}" ;;
     esac
+    # Mnemonic files may escape the spaces between words. Decode those
+    # escapes without sourcing or executing the env file.
+    val="${val//\\ / }"
     export "$key=$val"
   done <"$file"
   log "loaded environment from $(basename "$file")"

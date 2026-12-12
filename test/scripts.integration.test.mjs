@@ -31,6 +31,25 @@ const MNEMONIC =
 
 const DEPLOYER = 'g1mockdeployeraddress0000000000000000000000';
 
+test('load_env_file decodes escaped spaces without executing the env file', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'lintel-env-'));
+  const envFile = join(dir, 'env');
+  const escaped = MNEMONIC.replace(/ /g, '\\ ');
+  await writeFile(envFile, `GNO_DEPLOYER_MNEMONIC=${escaped}\nSAFE_VALUE=literal\n`);
+  const result = await runScript(
+    [
+      '-c',
+      'source "$1/scripts/lib/onyx.sh"; load_env_file "$2"; printf "%s\\n" "$GNO_DEPLOYER_MNEMONIC"',
+      'bash',
+      repoRoot,
+      envFile,
+    ],
+    { env: { PATH: process.env.PATH } },
+  );
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stdout.trim(), MNEMONIC);
+});
+
 function startMockNode() {
   return new Promise((resolvePromise) => {
     const server = createServer((req, res) => {
