@@ -354,6 +354,7 @@ deploy_package() {
     -chainid "$GNO_CHAIN_ID"
     -remote "$GNO_RPC_URL"
     --home "$KEYBASE_DIR"
+    -insecure-password-stdin
   )
   if gnokey_supports_broadcast; then
     args+=(-broadcast=true)
@@ -361,9 +362,10 @@ deploy_package() {
   args+=("$KEY_NAME")
 
   local out rc
-  # stdin is closed off so gnokey can never block on a prompt and never reads
-  # the mnemonic from the wrong place.
-  out="$(gnokey "${args[@]}" </dev/null 2>&1)" || rc=$?
+  # The temporary key has no passphrase. Feed exactly one blank password line
+  # through gnokey's explicit stdin-password mode, so signing never opens a
+  # terminal and never reads the mnemonic from the wrong place.
+  out="$(printf '\n' | gnokey "${args[@]}" 2>&1)" || rc=$?
   scrub "$out" >&2
   [ "${rc:-0}" -eq 0 ] || die "addpkg failed for $pkgpath (exit ${rc:-0})"
   local hash height
@@ -402,6 +404,7 @@ call_realm_with_send() {
     -chainid "$GNO_CHAIN_ID"
     -remote "$GNO_RPC_URL"
     --home "$KEYBASE_DIR"
+    -insecure-password-stdin
   )
   [ -n "$deposit" ] && [ "$deposit" != "0ugnot" ] && args+=(-max-deposit "$deposit")
   if [ -n "$send" ] && [ "$send" != "0ugnot" ]; then
@@ -418,7 +421,7 @@ call_realm_with_send() {
   args+=("$KEY_NAME")
 
   local out rc
-  out="$(gnokey "${args[@]}" </dev/null 2>&1)" || rc=$?
+  out="$(printf '\n' | gnokey "${args[@]}" 2>&1)" || rc=$?
   scrub "$out" >&2
   [ "${rc:-0}" -eq 0 ] || die "call $pkgpath.$func failed (exit ${rc:-0})"
   local hash height
