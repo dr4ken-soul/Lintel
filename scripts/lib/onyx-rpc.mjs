@@ -372,6 +372,13 @@ export class OnyxRpc {
     const coins = Array.isArray(parsed) ? parsed : [parsed];
     let total = 0;
     for (const coin of coins) {
+      // Some Gno nodes answer bank/balances with the compact string form
+      // "50000000ugnot" instead of a coin object or array.
+      if (typeof coin === 'string') {
+        const match = /^(\d+)ugnot$/.exec(coin.trim());
+        if (match) total += Number(match[1]);
+        continue;
+      }
       if (!coin || typeof coin !== 'object') continue;
       const denom = String(coin.denom ?? coin.Denom ?? '');
       if (denom !== 'ugnot') continue;
