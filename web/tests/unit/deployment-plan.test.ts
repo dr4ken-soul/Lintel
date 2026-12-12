@@ -31,16 +31,16 @@ describe('the deployment plan', () => {
     expect(plan.overrides).toEqual([]);
   });
 
-  it('reports the committed manifest as not deployed', () => {
+  it('reports the committed manifest as pending package approval', () => {
     const plan = loadDeploymentPlan();
-    expect(plan.deploymentStatus).toBe('not-deployed');
-    expect(plan.manifest?.status).toBe('not-deployed');
+    expect(plan.deploymentStatus).toBe('pending-approval');
+    expect(plan.manifest?.status).toBe('pending-approval');
   });
 
   it('does not claim an environment source when neither manifest nor environment has package paths', () => {
     const plan = loadDeploymentPlan({} as unknown as NodeJS.ProcessEnv);
     expect(plan.source).toBe('manifest');
-    expect(plan.deploymentStatus).toBe('not-deployed');
+    expect(plan.deploymentStatus).toBe('pending-approval');
   });
 
   it('keeps only the clause registration calls', () => {

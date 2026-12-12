@@ -2,36 +2,36 @@
   "schema": "lintel.deployment.v2",
   "network": "onyx-testnet",
   "chainId": "onyx-1",
-  "status": "not-deployed",
-  "rpcUrl": "https://rpc.onyx.testnets.gno.land:443",
+  "status": "pending-approval",
+  "rpcUrl": "https://gno-onyx-rpc.bonynode.online",
   "rpcUrls": [
     "https://rpc.onyx.testnets.gno.land:443",
     "https://gno-onyx-rpc.bonynode.online"
   ],
   "gnowebUrl": "https://onyx.testnets.gno.land",
-  "deployedAt": null,
-  "deployerAddress": null,
+  "deployedAt": "2026-12-12T16:32:46.895Z",
+  "deployerAddress": "g1u2g5rx0ufz3r9v4zsu98ughggsqrs4h0vm7jk9",
   "packages": {
     "pure": {
-      "pkgPath": null,
-      "txHash": null,
-      "txHeight": null,
-      "deployedAt": null,
-      "sourceHash": null
+      "pkgPath": "gno.land/p/g1u2g5rx0ufz3r9v4zsu98ughggsqrs4h0vm7jk9/lintel",
+      "txHash": "+/t5HxxynQiPVM9S0lhd/PaR/PowDnNbZ8mcrnQVnRw=",
+      "txHeight": "1810225",
+      "deployedAt": "2026-12-12T16:32:39Z",
+      "sourceHash": "sha256:2315ab5b073a1b1b57448f927218937a2317d737dccfaf230cc48b57d222f98a"
     },
     "policy": {
-      "pkgPath": null,
-      "txHash": null,
-      "txHeight": null,
-      "deployedAt": null,
-      "sourceHash": null
+      "pkgPath": "gno.land/r/g1u2g5rx0ufz3r9v4zsu98ughggsqrs4h0vm7jk9/lintel",
+      "txHash": "4hMwdjHnU1RGZniPz2yg/uYMQacl32uAtq2g5WdCX7U=",
+      "txHeight": "1810226",
+      "deployedAt": "2026-12-12T16:32:42Z",
+      "sourceHash": "sha256:4f57db7e9b840a6b71963f65c44498342c6c589ce6e6ff14d21b6390e882b237"
     },
     "treasury": {
-      "pkgPath": null,
-      "txHash": null,
-      "txHeight": null,
-      "deployedAt": null,
-      "sourceHash": null
+      "pkgPath": "gno.land/r/g1u2g5rx0ufz3r9v4zsu98ughggsqrs4h0vm7jk9/treasury",
+      "txHash": "Ip7L5LsyziuONQ+bspvq/KXwNOYnlf0eUHqL8bmEfJQ=",
+      "txHeight": "1810227",
+      "deployedAt": "2026-12-12T16:32:46Z",
+      "sourceHash": "sha256:60b00cfdb611b86ecd365780b6f8d343cd9ce32efb7a9e3774fcf6720e077c5d"
     }
   },
   "seed": {
@@ -40,5 +40,16 @@
       "allowed": null,
       "halted": null
     }
+  },
+  "approval": {
+    "state": "pending",
+    "codeSubmissionPolicy": "inert",
+    "reason": "waiting for a package approver to enable it",
+    "checkedAt": "2026-12-12T16:39:00Z",
+    "packagePaths": [
+      "gno.land/p/g1u2g5rx0ufz3r9v4zsu98ughggsqrs4h0vm7jk9/lintel",
+      "gno.land/r/g1u2g5rx0ufz3r9v4zsu98ughggsqrs4h0vm7jk9/lintel",
+      "gno.land/r/g1u2g5rx0ufz3r9v4zsu98ughggsqrs4h0vm7jk9/treasury"
+    ]
   }
 }

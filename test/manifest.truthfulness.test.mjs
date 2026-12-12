@@ -16,25 +16,21 @@ import { recordDeployment, packagePathsFor } from '../scripts/lib/manifest.mjs';
 const repoRoot = resolve(fileURLToPath(import.meta.url), '..', '..');
 const committedManifestPath = join(repoRoot, 'data', 'deployment.onyx.json');
 
-test('the committed manifest states that nothing is deployed', async () => {
+test('the committed manifest records the real pending Onyx deployment', async () => {
   const manifest = JSON.parse(await readFile(committedManifestPath, 'utf8'));
   assert.equal(manifest.schema, 'lintel.deployment.v2');
-  assert.equal(manifest.status, 'not-deployed');
+  assert.equal(manifest.status, 'pending-approval');
   assert.equal(manifest.chainId, 'onyx-1');
-  assert.equal(manifest.deployedAt, null);
-  assert.equal(manifest.deployerAddress, null);
+  assert.equal(manifest.deployerAddress, 'g1u2g5rx0ufz3r9v4zsu98ughggsqrs4h0vm7jk9');
+  assert.equal(manifest.approval.state, 'pending');
+  assert.equal(manifest.approval.codeSubmissionPolicy, 'inert');
 
   for (const key of ['pure', 'policy', 'treasury']) {
-    const pkg = manifest.packages[key];
-    assert.ok(pkg, `packages.${key} is present`);
-    assert.equal(pkg.txHash, null, `packages.${key}.txHash is null`);
-    assert.equal(pkg.txHeight, null, `packages.${key}.txHeight is null`);
-    assert.equal(pkg.deployedAt, null, `packages.${key}.deployedAt is null`);
-    assert.equal(pkg.sourceHash, null, `packages.${key}.sourceHash is null`);
+    assert.ok(manifest.packages[key].pkgPath);
+    assert.ok(manifest.packages[key].txHash);
+    assert.ok(manifest.packages[key].txHeight);
+    assert.ok(manifest.packages[key].deployedAt);
   }
-
-  // No live-looking hashes anywhere in the committed file.
-  assert.doesNotMatch(JSON.stringify(manifest), /"[a-f0-9]{64}"/);
   assert.equal(manifest.verification, undefined);
 });
 
@@ -68,7 +64,8 @@ test('recordDeployment writes the real deployer, paths and transaction records',
     deployedAt: '2026-01-01T00:03:00Z',
   });
 
-  assert.equal(manifest.status, 'deployed');
+  assert.equal(manifest.status, 'pending-approval');
+  assert.equal(manifest.approval.state, 'pending');
   assert.equal(manifest.deployerAddress, 'g1abc');
   assert.equal(manifest.deployedAt, '2026-01-01T00:03:00Z');
   assert.equal(manifest.packages.pure.pkgPath, 'gno.land/p/g1abc/lintel');
@@ -80,7 +77,7 @@ test('recordDeployment writes the real deployer, paths and transaction records',
   assert.equal(manifest.packages.treasury.sourceHash, 'sha256:treasury');
 
   const onDisk = JSON.parse(await readFile(manifestPath, 'utf8'));
-  assert.equal(onDisk.status, 'deployed');
+  assert.equal(onDisk.status, 'pending-approval');
   assert.equal(onDisk.packages.treasury.txHash, 'hashtreasury');
 });
 

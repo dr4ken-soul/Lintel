@@ -22,7 +22,7 @@ export interface DeploymentManifest {
   chainId?: string;
   rpcUrl?: string;
   gnowebUrl?: string;
-  status?: 'deployed' | 'not-deployed' | 'unknown';
+  status?: 'deployed' | 'pending-approval' | 'not-deployed' | 'unknown';
   deployedAt?: string | null;
   deployerAddress?: string | null;
   packages?: Record<string, DeploymentPackage>;
@@ -50,7 +50,7 @@ export interface DeploymentPlan {
   /** Where the paths came from: the manifest, the environment, or nothing. */
   source: 'manifest' | 'environment' | 'missing';
   /** Whether the manifest records a complete, real deployment. */
-  deploymentStatus: 'deployed' | 'not-deployed' | 'unknown';
+  deploymentStatus: 'deployed' | 'pending-approval' | 'not-deployed' | 'unknown';
   /** Why the manifest could not be used, when it could not. */
   reason: string;
   /**
@@ -198,17 +198,17 @@ export function loadDeploymentPlan(env: NodeJS.ProcessEnv = process.env): Deploy
       env.GNO_GNOWEB_URL,
   );
   const source: DeploymentPlan['source'] = manifest ? 'manifest' : hasRuntimeConfiguration ? 'environment' : 'missing';
-  const manifestDeployed = manifest?.status === 'deployed';
-  const packagesDeployed =
-    manifestDeployed &&
-    Boolean(packages.pure?.txHash) &&
-    Boolean(packages.policy?.txHash) &&
-    Boolean(packages.treasury?.txHash);
-  const deploymentStatus: DeploymentPlan['deploymentStatus'] = packagesDeployed
-    ? 'deployed'
-    : manifest?.status === 'not-deployed'
-      ? 'not-deployed'
-      : 'unknown';
+  const packagesSubmitted = Boolean(
+    packages.pure?.txHash && packages.policy?.txHash && packages.treasury?.txHash,
+  );
+  const deploymentStatus: DeploymentPlan['deploymentStatus'] =
+    manifest?.status === 'deployed'
+      ? 'deployed'
+      : manifest?.status === 'pending-approval' && packagesSubmitted
+        ? 'pending-approval'
+        : manifest?.status === 'not-deployed'
+          ? 'not-deployed'
+          : 'unknown';
   const notes = [reason, seedReason].filter(Boolean).join('; ');
 
   return {

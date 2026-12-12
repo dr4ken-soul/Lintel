@@ -28,6 +28,7 @@ export const MANIFEST_SCHEMA = 'lintel.deployment.v2';
 /** The status values a deployment manifest can carry. */
 export const MANIFEST_STATUS = {
   NOT_DEPLOYED: 'not-deployed',
+  PENDING_APPROVAL: 'pending-approval',
   DEPLOYED: 'deployed',
 };
 
@@ -302,7 +303,15 @@ export async function recordDeployment({
       sourceHash: computedSourceHashes?.[key] ?? previous.sourceHash ?? null,
     };
   }
-  manifest.status = complete ? 'deployed' : 'not-deployed';
+  manifest.status = complete ? 'pending-approval' : 'not-deployed';
+  if (complete) {
+    manifest.approval = {
+      state: 'pending',
+      codeSubmissionPolicy: 'inert',
+      reason: 'waiting for a package approver to enable it',
+      packagePaths: Object.values(manifest.packages).map((item) => item.pkgPath),
+    };
+  }
 
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   return { manifest };
@@ -441,7 +450,7 @@ export async function updateManifest({
     },
     queries,
   };
-  manifest.status = complete ? 'deployed' : 'not-deployed';
+  if (!complete) manifest.status = 'not-deployed';
 
   // The seed run's own verification result. It describes the seed, not the
   // deployment: the deployment status above only says "deployed" when every
