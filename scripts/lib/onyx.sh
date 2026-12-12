@@ -22,7 +22,7 @@ export LINTEL_ROOT
 # for a package deploy and for a realm call; the ranges below are the approved
 # bounds an operator may move inside. A value outside a range is refused
 # before anything is signed.
-LINTEL_DEPLOY_GAS_FEE_DEFAULT="5000ugnot"
+LINTEL_DEPLOY_GAS_FEE_DEFAULT="100000ugnot"
 LINTEL_DEPLOY_GAS_WANTED_DEFAULT="70000000"
 LINTEL_CALL_GAS_FEE_DEFAULT="2000ugnot"
 LINTEL_CALL_GAS_WANTED_DEFAULT="2000000"
