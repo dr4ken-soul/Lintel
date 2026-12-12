@@ -106,7 +106,7 @@ while IFS=$'\t' read -r label hash height timestamp; do
   printf '%s\t%s\t%s\t%s\n' "$label" "${hash:-}" "${height:-}" "${timestamp:-}" >>"$HASH_FILE"
 done < <(
   node "$SCRIPT_DIR/lib/seed-manifest.mjs" --calls "$SEED_PLAN" |
-  while IFS=$'\t' read -r label pkgpath func args_json; do
+  while IFS=$'\t' read -r label pkgpath func send_amount args_json; do
     [ -n "$label" ] || continue
     args=()
     while IFS= read -r one; do
@@ -116,7 +116,15 @@ done < <(
       for (const a of args) process.stdout.write(a + "\n");
     ' "$args_json")
     log "seeding $label -> $pkgpath.$func"
-    result="$(call_realm "$pkgpath" "$func" "${args[@]+"${args[@]}"}")"
+    if [ "$send_amount" = "-" ]; then
+      send_amount=""
+    fi
+    if [ -n "$send_amount" ] && [ "$send_amount" != "0ugnot" ]; then
+      log "attaching $send_amount to $pkgpath.$func"
+      result="$(call_realm_with_send "$pkgpath" "$func" "$send_amount" "${args[@]+"${args[@]}"}")"
+    else
+      result="$(call_realm "$pkgpath" "$func" "${args[@]+"${args[@]}"}")"
+    fi
     hash="${result%% *}"
     height="${result##* }"
     timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"

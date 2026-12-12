@@ -17,7 +17,10 @@
 package treasury
 
 import (
+	"chain"
+	"chain/banker"
 	"chain/runtime"
+	"chain/runtime/unsafe"
 	"strconv"
 	"strings"
 
@@ -28,7 +31,9 @@ import (
 // PolicyRealmPath is the package path of the policy realm.
 const PolicyRealmPath = "gno.land/r/deployer/lintel"
 
-// TreasuryRealmPath is the package path of this realm.
+// TreasuryRealmPath is the package path used by the local development tree.
+// Production code uses cur.PkgPath() so address-based realm namespaces never
+// need a hardcoded deployer path.
 const TreasuryRealmPath = "gno.land/r/deployer/treasury"
 
 // Configuration keys accepted by AgentUpdateConfig.
@@ -60,8 +65,9 @@ const (
 )
 
 var (
-	// total is the amount of funds held by the vault.
-	total int64
+	// accountedBalance is the chain balance already reflected in bucket
+	// metadata. It is bookkeeping only; Total always reads the real bank.
+	accountedBalance int64
 	// buckets splits the funds between the available and the reserve
 	// bucket.
 	buckets map[string]int64
@@ -91,15 +97,76 @@ var (
 	deposits int64
 )
 
-// Deposit credits the vault.
+// Total returns the treasury realm's real ugnot balance from the chain bank.
 //
-// The funds of the depositor are recorded as available funds of the vault.
-// The depositor is remembered so that the vault can show who funded it.
+// Bucket metadata is deliberately not used here: it is an allocation view of
+// acknowledged funds, not the source of truth for spendable coins.
+func Total() int64 {
+	b := banker.NewReadonlyBanker()
+	return b.GetCoin(unsafe.CurrentRealm().Address(), "ugnot")
+}
+
+// RegisterClause registers a clause for the treasury realm.
 //
-// A deposit is not an agent operation: it does not move funds out of the
-// vault, so it is not constrained by the payout caps and it is not filed
-// under the statute of an agent. It is only an ordinary funding of the
-// vault.
+// The caller may be a user: the wrapper authenticates itself to the policy
+// realm by crossing from treasury, and the policy realm sees treasury as the
+// immediate protected caller. The target realm is always this realm's actual
+// current package path.
+func RegisterClause(
+	cur realm,
+	agentAddr address,
+	id string,
+	title string,
+	kind string,
+	maxAmount int64,
+	windowBlocks int64,
+	windowCap int64,
+	minReserveBps int64,
+	recipientsCSV string,
+	blockedFuncsCSV string,
+	requireDirect bool,
+	gnoSource string,
+) string {
+	return policy.RegisterClause(
+		cross(cur),
+		cur.PkgPath(),
+		agentAddr,
+		id,
+		title,
+		kind,
+		maxAmount,
+		windowBlocks,
+		windowCap,
+		minReserveBps,
+		recipientsCSV,
+		blockedFuncsCSV,
+		requireDirect,
+		gnoSource,
+	)
+}
+
+// ToggleClause enables or disables a clause in a treasury statute.
+func ToggleClause(cur realm, statuteKey string, clauseID string, active bool) {
+	policy.ToggleClause(cross(cur), statuteKey, clauseID, active)
+}
+
+// TripCircuitBreaker opens the circuit breaker of a treasury statute.
+func TripCircuitBreaker(cur realm, statuteKey string, reason string) {
+	policy.TripCircuitBreaker(cross(cur), statuteKey, reason)
+}
+
+// ResetCircuitBreaker closes the circuit breaker of a treasury statute.
+func ResetCircuitBreaker(cur realm, statuteKey string, reason string) {
+	policy.ResetCircuitBreaker(cross(cur), statuteKey, reason)
+}
+
+// Deposit acknowledges ugnot already credited to the treasury realm.
+//
+// Funding is push-only: attached coins are credited by the chain before this
+// function runs, or a bank transfer must already have reached the realm.
+// Deposit only acknowledges the chain-balance increase and never mints or
+// creates funds. The from and amount arguments are metadata; amount must not
+// exceed the unacknowledged increase in the real bank balance.
 func Deposit(cur realm, from address, amount int64) int64 {
 	return deposit(cur, from, amount)
 }
@@ -163,11 +230,15 @@ func deposit(cur realm, from address, amount int64) int64 {
 		panic("deposit amount must be positive")
 	}
 	ensureBuckets()
-	total += amount
+	balance := Total()
+	if balance-accountedBalance < amount {
+		panic("deposit must acknowledge ugnot already credited to the treasury realm")
+	}
+	accountedBalance += amount
 	buckets[AvailableBucket] += amount
 	deposits++
 	lastDepositor = from.String()
-	return total
+	return balance
 }
 
 // payout moves funds out of the vault.
@@ -179,20 +250,36 @@ func payout(cur realm, agentAddr address, recipient address, amount int64) strin
 		panic("payout amount must be positive")
 	}
 	assertAllowedCaller(agentAddr)
+	balance := Total()
 	ctx := actionContext(agentAddr, "AgentPayout", recipient, amount)
 	core.Assert(operationalSpecs("AgentPayout"), 0, ctx)
-	assertStatute(cur, agentAddr, "AgentPayout", recipient, amount)
-
+	allowed, message := evaluateStatute(cur, agentAddr, "AgentPayout", recipient, amount, balance)
+	if !allowed {
+		// CheckAndRecordResult has committed the HALTED receipt. Returning
+		// the canonical refusal instead of panicking preserves that receipt.
+		return message
+	}
+	if balance < amount {
+		panic(core.HaltPrefix + "reserve-floor:" + core.CodeReserveFloorBreach +
+			":chain balance " + strconv.FormatInt(balance, 10) +
+			" is below the payout of " + strconv.FormatInt(amount, 10))
+	}
 	available := buckets[AvailableBucket]
 	if available < amount {
 		panic(core.HaltPrefix + "reserve-floor:" + core.CodeReserveFloorBreach +
 			":available balance " + strconv.FormatInt(available, 10) +
 			" is below the payout of " + strconv.FormatInt(amount, 10))
 	}
-	total -= amount
+
+	// CEI: the policy realm has already recorded ALLOWED. Update internal
+	// allocation first, then send real ugnot. A banker panic reverts the
+	// whole transaction, including the receipt and metadata changes.
 	available -= amount
 	buckets[AvailableBucket] = available
+	accountedBalance -= amount
 	payouts++
+	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
+	b.SendCoins(cur.Address(), recipient, chain.Coins{{Denom: "ugnot", Amount: amount}})
 	return receipt("AgentPayout", recipient, amount, agentAddr)
 }
 
@@ -279,12 +366,12 @@ func dryRun(cur realm, agentAddr address, action string, recipient address, amou
 	operational := core.EvaluateAll(operationalSpecs(action), 0, ctx)
 	statute := policy.SimulateCheck(
 		cross(cur),
-		TreasuryRealmPath,
+		unsafe.CurrentRealm().PkgPath(),
 		agentAddr,
 		action,
 		recipient,
 		amount,
-		total,
+		Total(),
 	)
 	allowed := operational.Allowed && strings.Contains(statute, "result=ALLOWED")
 	code := operational.Code
@@ -332,18 +419,24 @@ func auditField(row string, name string) string {
 // assertStatute asks the policy realm for the verdict of the statute of the
 // agent and halts with the canonical message when the statute refuses.
 func assertStatute(cur realm, agentAddr address, funcName string, recipient address, amount int64) {
-	allowed, message := policy.CheckAndRecordResult(
+	allowed, message := evaluateStatute(cur, agentAddr, funcName, recipient, amount, Total())
+	if !allowed {
+		panic(message)
+	}
+}
+
+// evaluateStatute asks the policy realm for a non-panicking verdict. The
+// policy realm records either ALLOWED or HALTED before this function returns.
+func evaluateStatute(cur realm, agentAddr address, funcName string, recipient address, amount int64, balance int64) (bool, string) {
+	return policy.CheckAndRecordResult(
 		cross(cur),
 		agentAddr,
 		funcName,
 		recipient,
 		amount,
-		total,
+		balance,
 		funcName+":"+strconv.FormatInt(amount, 10),
 	)
-	if !allowed {
-		panic(message)
-	}
 }
 
 // assertAllowedCaller refuses an agent that the vault does not accept.
@@ -365,7 +458,7 @@ func assertAllowedCaller(agentAddr address) {
 // actionContext builds the context the operational rules are evaluated in.
 func actionContext(agentAddr address, funcName string, recipient address, amount int64) core.ActionContext {
 	return core.ActionContext{
-		RealmPath:          TreasuryRealmPath,
+		RealmPath:          unsafe.CurrentRealm().PkgPath(),
 		FuncName:           funcName,
 		Caller:             agentAddr,
 		OriginCaller:       agentAddr,
@@ -375,7 +468,7 @@ func actionContext(agentAddr address, funcName string, recipient address, amount
 		Amount:             amount,
 		Args:               []string{},
 		BlockHeight:        runtime.ChainHeight(),
-		VaultBalanceBefore: total,
+		VaultBalanceBefore: Total(),
 	}
 }
 
@@ -421,7 +514,7 @@ func render() string {
 	b.WriteString("without a crossing that the policy realm allowed.\n\n")
 	b.WriteString("## Balances\n\n")
 	b.WriteString("- total: ")
-	b.WriteString(strconv.FormatInt(total, 10))
+	b.WriteString(strconv.FormatInt(Total(), 10))
 	b.WriteString("\n")
 	b.WriteString("- available: ")
 	b.WriteString(strconv.FormatInt(buckets[AvailableBucket], 10))
@@ -461,7 +554,7 @@ func receipt(action string, recipient address, amount int64, agentAddr address) 
 	b.WriteString(`,"agent":`)
 	b.WriteString(jsonString(agentAddr.String()))
 	b.WriteString(`,"remaining":`)
-	b.WriteString(jsonString(strconv.FormatInt(total, 10)))
+	b.WriteString(jsonString(strconv.FormatInt(Total(), 10)))
 	b.WriteString(`}`)
 	return b.String()
 }

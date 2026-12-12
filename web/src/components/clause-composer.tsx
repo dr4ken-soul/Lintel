@@ -170,6 +170,116 @@ export function registrationPreview(args: string[]): string {
   return `RegisterClause(${args.map((arg) => JSON.stringify(arg)).join(', ')})`;
 }
 
+type RegistrationParam = { name: string; type: string; value: string | number | boolean };
+
+function findRegistrationParam(
+  params: RegistrationParam[],
+  names: string[],
+): RegistrationParam | undefined {
+  const wanted = new Set(names.map((name) => name.toLowerCase().replace(/[^a-z0-9]/g, '')));
+  return params.find((param) =>
+    wanted.has(param.name.toLowerCase().replace(/[^a-z0-9]/g, '')),
+  );
+}
+
+function registrationAmount(param: RegistrationParam | undefined): string {
+  if (!param) return '0';
+  const raw = String(param.value).trim().replace(/ugnot$/i, '');
+  return /^\d+$/.test(raw) ? raw : '0';
+}
+
+function registrationInt(param: RegistrationParam | undefined): string {
+  if (!param) return '0';
+  const raw = String(param.value).trim();
+  return /^-?\d+$/.test(raw) ? raw : '0';
+}
+
+function registrationBool(param: RegistrationParam | undefined): string {
+  if (!param) return 'false';
+  const raw = String(param.value).trim().toLowerCase();
+  return raw === 'true' || raw === '1' ? 'true' : 'false';
+}
+
+function registrationList(param: RegistrationParam | undefined): string {
+  if (!param) return '';
+  return String(param.value)
+    .split(/[,;\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .join(',');
+}
+
+function registrationKind(param: RegistrationParam | undefined): string {
+  const kind = String(param?.value ?? 'AmountLimit').trim().toLowerCase().replace(/[^a-z]/g, '');
+  const kinds: Record<string, string> = {
+    amountlimit: 'AmountLimit',
+    spendcap: 'AmountLimit',
+    maxsingleoutflow: 'AmountLimit',
+    recipientallowlist: 'RecipientAllowlist',
+    allowlist: 'RecipientAllowlist',
+    originlock: 'OriginLock',
+    functionlock: 'FunctionLock',
+    windowcap: 'WindowCap',
+    reservefloor: 'ReserveFloor',
+    directuser: 'DirectUser',
+  };
+  return kinds[kind] ?? 'AmountLimit';
+}
+
+/**
+ * The exact treasury.RegisterClause argument list.
+ *
+ * Policy mutation is protected: a direct wallet call to the policy realm is
+ * refused. The wallet therefore calls the treasury wrapper, which crosses
+ * into policy as the authenticated protected realm. The signer address is
+ * the agent whose statute is registered, so no call is produced without it.
+ */
+export function treasuryRegistrationArgs(input: {
+  agentAddr: string;
+  clauseId: string;
+  title: string;
+  gnoSource: string;
+  params: RegistrationParam[];
+}): string[] {
+  const agentAddr = input.agentAddr.trim();
+  const clauseId = input.clauseId.trim();
+  if (!agentAddr || !clauseId || !input.gnoSource) return [];
+  const amount = findRegistrationParam(input.params, ['maxAmount', 'amount', 'limit', 'cap']);
+  const windowBlocks = findRegistrationParam(input.params, ['windowBlocks', 'blocks', 'window']);
+  const windowCap = findRegistrationParam(input.params, ['windowCap', 'windowLimit']);
+  const reserve = findRegistrationParam(input.params, [
+    'minReserveBps',
+    'reserveFloorBps',
+    'reserveBps',
+  ]);
+  const recipients = findRegistrationParam(input.params, [
+    'recipientsCSV',
+    'recipients',
+    'allowedRecipients',
+  ]);
+  const blocked = findRegistrationParam(input.params, [
+    'blockedFuncsCSV',
+    'blockedFuncs',
+    'blockedFunctions',
+  ]);
+  const direct = findRegistrationParam(input.params, ['requireDirect', 'directUser']);
+  const kind = findRegistrationParam(input.params, ['kind', 'clauseKind']);
+  return [
+    agentAddr,
+    clauseId,
+    input.title.trim() || clauseId,
+    registrationKind(kind),
+    registrationAmount(amount),
+    registrationInt(windowBlocks),
+    registrationAmount(windowCap),
+    registrationInt(reserve),
+    registrationList(recipients),
+    registrationList(blocked),
+    registrationBool(direct),
+    input.gnoSource,
+  ];
+}
+
 /**
  * The compiled artifact, rendered exactly as the compiler returned it: the
  * Gno source verbatim, its SHA-256, the measured time, the model and the
@@ -276,7 +386,7 @@ export interface ComposerProps {
 }
 
 /** The clause composer: compile, inspect, red-team and register a statute. */
-export function ClauseComposer({ policyPackage, knownClauseIds, onTrace }: ComposerProps) {
+export function ClauseComposer({ policyPackage, treasuryPackage, knownClauseIds, onTrace }: ComposerProps) {
   const { openReceipt } = useLintel();
   const [rule, setRule] = useState('');
   const [realm, setRealm] = useState(policyPackage);
@@ -404,8 +514,17 @@ export function ClauseComposer({ policyPackage, knownClauseIds, onTrace }: Compo
   }, [agentAddr, action, recipient, unlistedRecipient, amount, statuteId, effectiveClauseId, knownClauseIds, onTrace]);
 
   const registerArgs = useMemo(
-    () => (artifact ? registrationArgs(effectiveClauseId, artifact.gno, artifact.params, func) : []),
-    [artifact, effectiveClauseId, func],
+    () =>
+      artifact
+        ? treasuryRegistrationArgs({
+            agentAddr,
+            clauseId: effectiveClauseId,
+            title: rule.trim().slice(0, 80) || effectiveClauseId,
+            gnoSource: artifact.gno,
+            params: artifact.params,
+          })
+        : [],
+    [artifact, agentAddr, effectiveClauseId, rule],
   );
 
   const register = useCallback(() => {
@@ -415,14 +534,14 @@ export function ClauseComposer({ policyPackage, knownClauseIds, onTrace }: Compo
       network,
       rpcUrl: ONYX_RPC_URL,
       gnowebUrl: ONYX_GNOWEB_URL,
-      pkgPath: realm,
+      pkgPath: treasuryPackage,
       func: 'RegisterClause',
       args: registerArgs,
       gasFee: '4000ugnot',
       gasWanted: 4_000_000,
       deposit: '0ugnot',
     });
-  }, [artifact, registerArgs, realm, network, openReceipt]);
+  }, [artifact, registerArgs, treasuryPackage, network, openReceipt]);
 
   const callPreview = useMemo(() => registrationPreview(registerArgs), [registerArgs]);
 
@@ -464,7 +583,7 @@ export function ClauseComposer({ policyPackage, knownClauseIds, onTrace }: Compo
                 </p>
               )}
               <ClauseDryRunPanel agentAddr={agentAddr} action={action} recipient={recipient} unlistedRecipient={unlistedRecipient} amount={amount} statuteId={statuteId} effectiveClauseId={effectiveClauseId} knownClauseIds={knownClauseIds} busy={inspecting} error={inspectError} audit={audit} onAgentAddr={setAgentAddr} onAction={setAction} onRecipient={setRecipient} onUnlistedRecipient={setUnlistedRecipient} onAmount={setAmount} onStatuteId={setStatuteId} onRun={() => void dryRun()} />
-              <ClauseRegisterPanel preview={callPreview} onRegister={register} canRegister={Boolean(artifact && registerArgs.length > 0 && candidateVerified)} evaluationStatus={candidateEvaluationStatus(candidateAttempts, candidateVerified)} />
+              <ClauseRegisterPanel preview={callPreview} onRegister={register} canRegister={Boolean(artifact && agentAddr.trim() && registerArgs.length > 0 && candidateVerified)} evaluationStatus={candidateEvaluationStatus(candidateAttempts, candidateVerified)} />
             </div>
           ) : (
             <div role="tabpanel" className="pt-5">

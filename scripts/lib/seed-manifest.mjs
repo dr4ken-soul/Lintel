@@ -62,7 +62,7 @@ if (mode === '--print') {
   const plan = await loadSeedPlan(planPath);
   for (const call of plan.calls || []) {
     process.stdout.write(
-      [call.label, call.pkgpath, call.func, JSON.stringify(call.args || [])].join('\t') + '\n',
+      [call.label, call.pkgpath, call.func, call.send || '-', JSON.stringify(call.args || [])].join('\t') + '\n',
     );
   }
 } else {

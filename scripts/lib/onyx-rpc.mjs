@@ -413,9 +413,13 @@ function parseCli(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--balance') opts.balance = true;
-    else if (arg === '--address') opts.address = argv[i + 1] ?? '';
-    else if (arg === '--rpc-url') opts.rpcUrl = argv[i + 1] ?? '';
-    else if (arg === '--rpc-urls') {
+    else if (arg === '--address') {
+      opts.address = argv[i + 1] ?? '';
+      i += 1;
+    } else if (arg === '--rpc-url') {
+      opts.rpcUrl = argv[i + 1] ?? '';
+      i += 1;
+    } else if (arg === '--rpc-urls') {
       opts.rpcUrls = (argv[i + 1] ?? '').split(/[\s,]+/).filter(Boolean);
       i += 1;
     } else throw new Error(`unknown argument: ${arg}`);
@@ -434,11 +438,32 @@ if (invokedDirectly) {
   }
   // The endpoint list is tried in order: the official Onyx node first, the
   // BonyNode alternative second.
-  connectRpc({ rpcUrls: opts.rpcUrls, rpcUrl: opts.rpcUrl })
-    .then((rpc) => rpc.balance(opts.address))
-    .then((amount) => {
-      process.stdout.write(`${amount}\n`);
-    })
+  const urls = resolveRpcUrls({ rpcUrls: opts.rpcUrls, rpcUrl: opts.rpcUrl });
+  (async () => {
+    let best = null;
+    let lastError = null;
+    for (const url of urls) {
+      try {
+        const rpc = new OnyxRpc({ rpcUrl: url, chainId: 'onyx-1' });
+        await rpc.status();
+        const amount = await rpc.balance(opts.address);
+        if (best === null || amount > best) best = amount;
+        if (amount > 0) {
+          process.stdout.write(`${amount}\n`);
+          return;
+        }
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    if (best !== null) {
+      process.stdout.write(`${best}\n`);
+      return;
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new RpcError(RPC_TRANSPORT_ERROR, 'no RPC endpoint returned a balance');
+  })()
     .catch((err) => {
       console.error(err && err.message ? err.message : String(err));
       process.exit(1);

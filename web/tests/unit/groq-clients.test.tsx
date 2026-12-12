@@ -6,6 +6,7 @@ import {
   postRedteam,
   redteamRequestBody,
   registrationArgs,
+  treasuryRegistrationArgs,
   CompileArtifact,
   RedteamAttacks,
 } from '@/components/clause-composer';
@@ -280,5 +281,50 @@ describe('the registration call built from a compiled artifact', () => {
       '1000000',
       'cap',
     ]);
+  });
+
+  it('builds the exact protected treasury RegisterClause arguments', () => {
+    expect(
+      treasuryRegistrationArgs({
+        agentAddr: 'g1agent',
+        clauseId: 'single-outflow-cap',
+        title: 'Per-call spend ceiling',
+        gnoSource: 'package clause\n',
+        params: [
+          { name: 'maxAmount', type: 'amount', value: 500000 },
+          { name: 'windowBlocks', type: 'int', value: 200 },
+          { name: 'windowCap', type: 'amount', value: 1000000 },
+          { name: 'minReserveBps', type: 'int', value: 5000 },
+          { name: 'recipientsCSV', type: 'string', value: 'g1alice, g1bob' },
+          { name: 'blockedFuncsCSV', type: 'string', value: 'AgentUpdateConfig' },
+          { name: 'requireDirect', type: 'bool', value: true },
+        ],
+      }),
+    ).toEqual([
+      'g1agent',
+      'single-outflow-cap',
+      'Per-call spend ceiling',
+      'AmountLimit',
+      '500000',
+      '200',
+      '1000000',
+      '5000',
+      'g1alice,g1bob',
+      'AgentUpdateConfig',
+      'true',
+      'package clause\n',
+    ]);
+  });
+
+  it('refuses to build a registration without the signer address', () => {
+    expect(
+      treasuryRegistrationArgs({
+        agentAddr: ' ',
+        clauseId: 'cap',
+        title: 'Cap',
+        gnoSource: 'source',
+        params: [],
+      }),
+    ).toEqual([]);
   });
 });

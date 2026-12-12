@@ -373,6 +373,15 @@ deploy_package() {
 call_realm() {
   local pkgpath="$1" func="$2"
   shift 2
+  call_realm_with_send "$pkgpath" "$func" "" "$@"
+}
+
+# Call an exported realm function with optional attached coins. The send
+# amount is carried by the MsgCall envelope and credited to the realm before
+# the function runs, so the realm can only acknowledge funds it really holds.
+call_realm_with_send() {
+  local pkgpath="$1" func="$2" send="$3"
+  shift 3
   local fee="${GNO_CALL_GAS_FEE:-$LINTEL_CALL_GAS_FEE_DEFAULT}"
   local wanted="${GNO_CALL_GAS_WANTED:-$LINTEL_CALL_GAS_WANTED_DEFAULT}"
   local deposit="${GNO_CALL_MAX_DEPOSIT:-0ugnot}"
@@ -391,6 +400,10 @@ call_realm() {
     --home "$KEYBASE_DIR"
   )
   [ -n "$deposit" ] && [ "$deposit" != "0ugnot" ] && args+=(-max-deposit "$deposit")
+  if [ -n "$send" ] && [ "$send" != "0ugnot" ]; then
+    validate_max_deposit "$send"
+    args+=(-send "$send")
+  fi
   local a
   for a in "$@"; do
     args+=(-args "$a")

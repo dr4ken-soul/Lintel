@@ -167,6 +167,30 @@ func RegisterClause(
 	requireDirect bool,
 	gnoSource string,
 ) string {
+	if !authorizedPolicyMutation(cur, targetRealm) {
+		panic(core.HaltPrefix + "policy-authentication:" + CodeUnauthorizedPolicyMutation + ":direct users cannot mutate policy state")
+	}
+	return registerClause(targetRealm, agentAddr, id, title, kind, maxAmount, windowBlocks, windowCap, minReserveBps, recipientsCSV, blockedFuncsCSV, requireDirect, gnoSource)
+}
+
+// registerClause is the unprotected implementation used by policy-controlled
+// callers and deterministic unit tests. Exported mutation functions must
+// always pass through the caller authentication above.
+func registerClause(
+	targetRealm string,
+	agentAddr address,
+	id string,
+	title string,
+	kind string,
+	maxAmount int64,
+	windowBlocks int64,
+	windowCap int64,
+	minReserveBps int64,
+	recipientsCSV string,
+	blockedFuncsCSV string,
+	requireDirect bool,
+	gnoSource string,
+) string {
 	if targetRealm == "" {
 		panic("target realm must not be empty")
 	}
@@ -225,6 +249,14 @@ func ToggleClause(cur realm, statuteKey string, clauseID string, active bool) {
 	if !ok {
 		panic("unknown statute: " + statuteKey)
 	}
+	if !authorizedPolicyMutation(cur, st.TargetRealm) {
+		panic(core.HaltPrefix + "policy-authentication:" + CodeUnauthorizedPolicyMutation + ":immediate caller does not match protected target realm")
+	}
+	toggleClause(st, statuteKey, clauseID, active)
+}
+
+// toggleClause is the unprotected deterministic implementation of a toggle.
+func toggleClause(st Statute, statuteKey string, clauseID string, active bool) {
 	found := false
 	for i := range st.Clauses {
 		if st.Clauses[i].Spec.ID == clauseID {
@@ -244,6 +276,18 @@ func ToggleClause(cur realm, statuteKey string, clauseID string, active bool) {
 // While the breaker is open every crossing of that statute is refused with
 // CIRCUIT_BREAKER_TRIPPED.
 func TripCircuitBreaker(cur realm, statuteKey string, reason string) {
+	st, ok := statutes[statuteKey]
+	if !ok {
+		panic("unknown statute: " + statuteKey)
+	}
+	if !authorizedPolicyMutation(cur, st.TargetRealm) {
+		panic(core.HaltPrefix + "policy-authentication:" + CodeUnauthorizedPolicyMutation + ":immediate caller does not match protected target realm")
+	}
+	tripCircuitBreaker(statuteKey, reason)
+}
+
+// tripCircuitBreaker is the unprotected deterministic implementation.
+func tripCircuitBreaker(statuteKey string, reason string) {
 	ensureBreakers()
 	breaker := breakers[statuteKey]
 	breaker.Tripped = true
@@ -253,6 +297,18 @@ func TripCircuitBreaker(cur realm, statuteKey string, reason string) {
 
 // ResetCircuitBreaker closes the circuit breaker of one statute again.
 func ResetCircuitBreaker(cur realm, statuteKey string, reason string) {
+	st, ok := statutes[statuteKey]
+	if !ok {
+		panic("unknown statute: " + statuteKey)
+	}
+	if !authorizedPolicyMutation(cur, st.TargetRealm) {
+		panic(core.HaltPrefix + "policy-authentication:" + CodeUnauthorizedPolicyMutation + ":immediate caller does not match protected target realm")
+	}
+	resetCircuitBreaker(statuteKey, reason)
+}
+
+// resetCircuitBreaker is the unprotected deterministic implementation.
+func resetCircuitBreaker(statuteKey string, reason string) {
 	ensureBreakers()
 	breaker := breakers[statuteKey]
 	breaker.Tripped = false
@@ -794,6 +850,17 @@ func callerRealm(cur realm) string {
 		return defaultTargetRealm
 	}
 	return path
+}
+
+// authorizedPolicyMutation authenticates a policy mutation by comparing the
+// immediate caller realm with the protected target realm. Direct user calls
+// always fail closed.
+func authorizedPolicyMutation(cur realm, targetRealm string) bool {
+	previous := cur.Previous()
+	if previous.IsUserCall() {
+		return false
+	}
+	return targetRealm != "" && previous.PkgPath() == targetRealm
 }
 
 // authorizedPolicyCaller authenticates a policy mutation made across a

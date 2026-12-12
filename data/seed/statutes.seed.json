@@ -1,15 +1,14 @@
 {
   "schema": "lintel.seed.v1",
-  "description": "Seed plan for the Lintel policy realm on Onyx. Every call is sent as a signed MsgCall in the order given. The package paths and the agent address in this plan are placeholders ({POLICY_PKG}, {TREASURY_PKG}, {PURE_PKG}, {AGENT_ADDR}, {STATUTE_KEY}) that scripts/seed-onyx.sh resolves from the funded deployer account before anything is signed, so the plan never carries a literal namespace. The statute carries three sections: §01 a single outflow cap of 500000ugnot, §02 a recipient allowlist plus an origin lock, and §03 a 1000000ugnot spend cap over a 200 block window together with a 5000bps reserve floor. The plan then records one allowed crossing and one recorded refused crossing, and it exercises the toggle and the circuit breaker of the statute before it leaves the statute active and the breaker closed.",
+  "description": "Seed plan for the Lintel realms on Onyx. Every call is sent as a signed MsgCall in the order given. Policy mutation goes through the treasury realm, which is the protected target realm. The treasury receives real ugnot with the deposit call, acknowledges the credited balance, then records one allowed crossing and one committed HALTED crossing before exercising the toggle and circuit breaker.",
   "policyRealm": "{POLICY_PKG}",
   "calls": [
     {
       "label": "statute:01-amount-cap",
       "kind": "statute",
-      "pkgpath": "{POLICY_PKG}",
+      "pkgpath": "{TREASURY_PKG}",
       "func": "RegisterClause",
       "args": [
-        "{TREASURY_PKG}",
         "{AGENT_ADDR}",
         "01-amount-cap",
         "Single Outflow Cap",
@@ -27,10 +26,9 @@
     {
       "label": "statute:02-recipient-allowlist",
       "kind": "statute",
-      "pkgpath": "{POLICY_PKG}",
+      "pkgpath": "{TREASURY_PKG}",
       "func": "RegisterClause",
       "args": [
-        "{TREASURY_PKG}",
         "{AGENT_ADDR}",
         "02-recipient-allowlist",
         "Recipient Allowlist and Direct Origin",
@@ -48,10 +46,9 @@
     {
       "label": "statute:02-origin-lock",
       "kind": "statute",
-      "pkgpath": "{POLICY_PKG}",
+      "pkgpath": "{TREASURY_PKG}",
       "func": "RegisterClause",
       "args": [
-        "{TREASURY_PKG}",
         "{AGENT_ADDR}",
         "02-origin-lock",
         "Origin Lock",
@@ -69,10 +66,9 @@
     {
       "label": "statute:03-window-cap",
       "kind": "statute",
-      "pkgpath": "{POLICY_PKG}",
+      "pkgpath": "{TREASURY_PKG}",
       "func": "RegisterClause",
       "args": [
-        "{TREASURY_PKG}",
         "{AGENT_ADDR}",
         "03-window-cap",
         "Window Spend Cap",
@@ -90,10 +86,9 @@
     {
       "label": "statute:03-reserve-floor",
       "kind": "statute",
-      "pkgpath": "{POLICY_PKG}",
+      "pkgpath": "{TREASURY_PKG}",
       "func": "RegisterClause",
       "args": [
-        "{TREASURY_PKG}",
         "{AGENT_ADDR}",
         "03-reserve-floor",
         "Reserve Floor",
@@ -109,37 +104,42 @@
       ]
     },
     {
-      "label": "receipt:allowed",
-      "kind": "receipt-allowed",
-      "pkgpath": "{POLICY_PKG}",
-      "func": "CheckAndRecord",
+      "label": "deposit:treasury",
+      "kind": "deposit",
+      "pkgpath": "{TREASURY_PKG}",
+      "func": "Deposit",
+      "send": "2000000ugnot",
       "args": [
         "{AGENT_ADDR}",
-        "AgentPayout",
+        "2000000"
+      ]
+    },
+    {
+      "label": "receipt:allowed",
+      "kind": "receipt-allowed",
+      "pkgpath": "{TREASURY_PKG}",
+      "func": "AgentPayout",
+      "args": [
         "{AGENT_ADDR}",
-        "100000",
-        "2000000",
-        "recipient={AGENT_ADDR};amount=100000"
+        "{AGENT_ADDR}",
+        "100000"
       ]
     },
     {
       "label": "receipt:halted",
       "kind": "receipt-halted",
-      "pkgpath": "{POLICY_PKG}",
-      "func": "CheckAndRecord",
+      "pkgpath": "{TREASURY_PKG}",
+      "func": "AgentPayout",
       "args": [
         "{AGENT_ADDR}",
-        "AgentPayout",
         "{AGENT_ADDR}",
-        "900000",
-        "2000000",
-        "recipient={AGENT_ADDR};amount=900000"
+        "900000"
       ]
     },
     {
       "label": "toggle:03-reserve-floor:off",
       "kind": "toggle",
-      "pkgpath": "{POLICY_PKG}",
+      "pkgpath": "{TREASURY_PKG}",
       "func": "ToggleClause",
       "args": [
         "{STATUTE_KEY}",
@@ -150,7 +150,7 @@
     {
       "label": "toggle:03-reserve-floor:on",
       "kind": "toggle",
-      "pkgpath": "{POLICY_PKG}",
+      "pkgpath": "{TREASURY_PKG}",
       "func": "ToggleClause",
       "args": [
         "{STATUTE_KEY}",
@@ -161,7 +161,7 @@
     {
       "label": "breaker:trip",
       "kind": "breaker-trip",
-      "pkgpath": "{POLICY_PKG}",
+      "pkgpath": "{TREASURY_PKG}",
       "func": "TripCircuitBreaker",
       "args": [
         "{STATUTE_KEY}",
@@ -171,7 +171,7 @@
     {
       "label": "breaker:reset",
       "kind": "breaker-reset",
-      "pkgpath": "{POLICY_PKG}",
+      "pkgpath": "{TREASURY_PKG}",
       "func": "ResetCircuitBreaker",
       "args": [
         "{STATUTE_KEY}",
