@@ -126,7 +126,7 @@ export function RedTeamArena({ kinds, target: targetProp = '' }: { kinds: string
             value={target}
             onChange={(event) => setTarget(event.target.value)}
             name="target"
-            placeholder="gno.land/r/deployer/lintel"
+            placeholder="gno.land/r/<realm>/lintel"
           />
         </label>
         <label className="block">

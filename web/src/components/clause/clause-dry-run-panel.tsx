@@ -65,7 +65,7 @@ export function ClauseDryRunPanel({
       </div>
       <label className="mt-4 block">
         <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">Recipient</span>
-        <input className="field mt-2" name="recipient" value={recipient} placeholder="gno.land/r/deployer/treasury" onChange={(event) => onRecipient(event.target.value)} />
+        <input className="field mt-2" name="recipient" value={recipient} placeholder="gno.land/r/<realm>/treasury" onChange={(event) => onRecipient(event.target.value)} />
       </label>
       <label className="mt-4 block">
         <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink2)]">Unlisted recipient</span>

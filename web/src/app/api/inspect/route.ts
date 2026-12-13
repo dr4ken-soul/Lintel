@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { OnyxRpc, OnyxRpcError, RPC_CODE_EXEC_DISABLED } from '@/lib/gno/client';
-import { POLICY_PACKAGE } from '@/lib/gno/server';
+import { loadDeploymentPlan } from '@/lib/deployment';
 import { buildSimulateCheckExpression } from '@/lib/realm-calls';
 import { parseAmount, parseAuditRows, parseLiveNumericAmount } from '@/lib/onyx/live';
 
@@ -35,8 +35,9 @@ interface AuditRow {
  *
  * Runs the realm's own SimulateCheck over the public RPC and returns the
  * audit rows it printed. The expression uses the realm signature
- * SimulateCheck(action, recipient, amount) with a numeric amount, and every
- * user supplied string is escaped as a Gno string literal.
+ * SimulateCheck(targetRealm, agentAddr, funcName, recipient, amount,
+ * vaultBalanceBefore), and every user supplied string is escaped as a Gno
+ * string literal.
  *
  * A node that refuses code execution is reported as such, never as a pass.
  * A payload the realm did not produce is reported as such, never as a
@@ -67,11 +68,25 @@ export async function POST(request: Request) {
     );
   }
 
+  const plan = loadDeploymentPlan();
+  const policyPackage = plan.policyPackage;
+  const treasuryPackage = plan.treasuryPackage;
+  if (!policyPackage || !treasuryPackage) {
+    return NextResponse.json(
+      {
+        error: 'this deployment carries no package paths: the deployment manifest was not readable here',
+        code: 'NO_DEPLOYMENT',
+      },
+      { status: 503 },
+    );
+  }
+
   const rpc = new OnyxRpc({
-    rpcUrl: process.env.GNO_RPC_URL ?? 'https://rpc.onyx.testnets.gno.land:443',
-    chainId: process.env.GNO_CHAIN_ID ?? 'onyx-1',
+    rpcUrl: plan.rpcUrl,
+    rpcUrls: plan.rpcUrls,
+    chainId: plan.chainId,
   });
-  const treasuryPackage = process.env.GNO_TREASURY_PACKAGE ?? 'gno.land/r/deployer/treasury';
+
   let vaultBalanceBefore: number;
   try {
     const totalPayload = await rpc.qeval(treasuryPackage, 'Total()');
@@ -100,7 +115,7 @@ export async function POST(request: Request) {
   );
 
   try {
-    const payload = await rpc.qeval(POLICY_PACKAGE, expression);
+    const payload = await rpc.qeval(policyPackage, expression);
     const rows = parseAuditRows(payload);
     if (rows.length === 0) {
       return NextResponse.json(
@@ -158,9 +173,9 @@ export async function POST(request: Request) {
 async function readBlockHeight(rpc: OnyxRpc): Promise<number | null> {
   try {
     const status = await rpc.status();
-    const raw = status.sync_info?.latest_block_height;
-    if (raw === undefined || raw === '') return null;
-    const height = Number(raw);
+    const rawHeight = status.sync_info?.latest_block_height;
+    if (rawHeight === undefined || rawHeight === '') return null;
+    const height = Number(rawHeight);
     return Number.isFinite(height) ? height : null;
   } catch {
     return null;

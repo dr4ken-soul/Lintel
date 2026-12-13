@@ -1,10 +1,6 @@
 import { OnyxRpc, OnyxRpcError, RPC_CODE_EXEC_DISABLED } from './client';
 import { loadRealmSnapshot, type RealmSnapshot, type RealmStats } from './queries';
-
-export const POLICY_PACKAGE = process.env.GNO_POLICY_PACKAGE ?? 'gno.land/r/deployer/lintel';
-export const TREASURY_PACKAGE = process.env.GNO_TREASURY_PACKAGE ?? 'gno.land/r/deployer/treasury';
-export const PURE_PACKAGE = process.env.GNO_PURE_PACKAGE ?? 'gno.land/p/deployer/lintel';
-export const GNOWEB_URL = process.env.GNO_GNOWEB_URL ?? 'https://onyx.testnets.gno.land';
+import { loadDeploymentPlan, type DeploymentPlan } from '../deployment';
 
 export interface RealmView extends Omit<RealmSnapshot, 'stats'> {
   nodeStatus: {
@@ -28,14 +24,38 @@ export interface RealmView extends Omit<RealmSnapshot, 'stats'> {
 }
 
 /**
+ * The package paths the app reads, resolved from the deployment manifest.
+ *
+ * The paths are never literals here. A deployment bundle that carries no
+ * manifest resolves to an empty path, which the UI reports as "not
+ * deployed" rather than pointing at a namespace that does not exist.
+ */
+export function deploymentPackages(plan: DeploymentPlan = loadDeploymentPlan()): {
+  policyPackage: string;
+  treasuryPackage: string;
+  purePackage: string;
+  gnowebUrl: string;
+} {
+  return {
+    policyPackage: plan.policyPackage,
+    treasuryPackage: plan.treasuryPackage,
+    purePackage: plan.purePackage,
+    gnowebUrl: plan.gnowebUrl,
+  };
+}
+
+/**
  * Read the live realm for a server-rendered page. Never throws: the page
  * renders the reason it could not read the chain instead of an empty table
  * that looks like a clean ledger.
  */
 export async function loadRealmView(): Promise<RealmView> {
+  const plan = loadDeploymentPlan();
+  const { policyPackage, treasuryPackage, gnowebUrl } = deploymentPackages(plan);
   const rpc = new OnyxRpc({
-    rpcUrl: process.env.GNO_RPC_URL ?? 'https://rpc.onyx.testnets.gno.land:443',
-    chainId: process.env.GNO_CHAIN_ID ?? 'onyx-1',
+    rpcUrl: plan.rpcUrl,
+    rpcUrls: plan.rpcUrls,
+    chainId: plan.chainId,
   });
 
   let nodeStatus: RealmView['nodeStatus'] = {
@@ -51,7 +71,7 @@ export async function loadRealmView(): Promise<RealmView> {
     const height = rawHeight === undefined || rawHeight === '' ? undefined : Number(rawHeight);
     nodeStatus = {
       state: 'live',
-      chainId: status.node_info?.network ?? process.env.GNO_CHAIN_ID ?? '',
+      chainId: status.node_info?.network ?? plan.chainId,
       blockHeight: height !== undefined && Number.isFinite(height) ? height : undefined,
       message: 'node reachable',
     };
@@ -63,7 +83,7 @@ export async function loadRealmView(): Promise<RealmView> {
   }
 
   try {
-    const snapshot = await loadRealmSnapshot(rpc, POLICY_PACKAGE);
+    const snapshot = await loadRealmSnapshot(rpc, policyPackage);
     return {
       ...snapshot,
       // The snapshot fills its counters with zeros when a query does not
@@ -71,9 +91,9 @@ export async function loadRealmView(): Promise<RealmView> {
       // that could not be read reports no counters at all.
       stats: snapshot.error ? null : snapshot.stats,
       nodeStatus,
-      policyPackage: POLICY_PACKAGE,
-      treasuryPackage: TREASURY_PACKAGE,
-      gnowebUrl: GNOWEB_URL,
+      policyPackage,
+      treasuryPackage,
+      gnowebUrl,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'realm read failed';
@@ -85,9 +105,9 @@ export async function loadRealmView(): Promise<RealmView> {
       codeExecutionDisabled,
       error: message,
       nodeStatus,
-      policyPackage: POLICY_PACKAGE,
-      treasuryPackage: TREASURY_PACKAGE,
-      gnowebUrl: GNOWEB_URL,
+      policyPackage,
+      treasuryPackage,
+      gnowebUrl,
     };
   }
 }

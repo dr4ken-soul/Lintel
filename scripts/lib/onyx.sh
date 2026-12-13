@@ -138,6 +138,55 @@ import_deployer_key() {
 # The deployer address that owns the deployed namespaces.
 # GNO_DEPLOYER_ADDRESS wins when it is set explicitly, otherwise the address
 # recovered from the mnemonic into the temporary keybase is used.
+# Recover the approver key from GNO_APPROVER_MNEMONIC into the temp keybase.
+# The approver key is a different key from the deployer key: only an address
+# listed in the chain's pkg_approvers param may enable a parked package.
+# The mnemonic is piped on stdin, never passed as an argument.
+import_approver_key() {
+  # The phrase may arrive under either name. GNO_APPROVER_MNEMONIC is the
+  # approver key; GNO_DEPLOYER_MNEMONIC is the submitter. A dry run passes
+  # the submitter on purpose, to show what the chain does with it. The phrase
+  # is read from whichever variable holds it and is never copied into
+  # another variable, so no assignment of a secret value exists anywhere.
+  local phrase=""
+  if [ -n "${GNO_APPROVER_MNEMONIC:-}" ]; then
+    phrase="$GNO_APPROVER_MNEMONIC"
+  elif [ -n "${GNO_DEPLOYER_MNEMONIC:-}" ]; then
+    phrase="$GNO_DEPLOYER_MNEMONIC"
+  fi
+  [ -n "$phrase" ] ||
+    die "GNO_APPROVER_MNEMONIC is not set. Only an address listed in the chain's pkg_approvers param can enable a parked package."
+  [ -n "${KEYBASE_DIR:-}" ] || die "make_temp_keybase must be run first"
+  KEY_NAME="lintel-approver"
+  export KEY_NAME
+  local out rc
+  # gnokey v1.8 asks for the recovery phrase first, then the encryption
+  # password and its confirmation. The mnemonic is piped on stdin only, with
+  # the two blank lines that answer the password prompts.
+  out="$(printf '%s\n\n\n' "$phrase" |
+    gnokey add --recover "$KEY_NAME" --home "$KEYBASE_DIR" -insecure-password-stdin -quiet 2>&1)" || rc=$?
+  if [ "${rc:-0}" -ne 0 ]; then
+    scrub "$out" >&2
+    die "gnokey add --recover failed (exit ${rc:-0})"
+  fi
+  scrub "$out" >&2
+  log "recovered the approver key into the temporary keybase"
+}
+
+# The address of the approver key, read from the temporary keybase.
+resolve_approver_address() {
+  local address
+  address="$(gnokey list --home "$KEYBASE_DIR" 2>/dev/null |
+    grep -oE 'addr: g1[a-z0-9]+' | head -1 | sed 's/^addr: //')"
+  [ -n "$address" ] || die "could not resolve the approver address from the temporary keybase"
+  if [ -n "${GNO_APPROVER_ADDRESS:-}" ] && [ "$GNO_APPROVER_ADDRESS" != "$address" ]; then
+    die "the recovered approver key is $address, which does not match GNO_APPROVER_ADDRESS=$GNO_APPROVER_ADDRESS"
+  fi
+  APPROVER_ADDRESS="$address"
+  export APPROVER_ADDRESS
+  log "approver address: $address"
+}
+
 resolve_deployer_address() {
   if [ -n "${GNO_DEPLOYER_ADDRESS:-}" ]; then
     DEPLOYER_ADDRESS="$GNO_DEPLOYER_ADDRESS"
@@ -245,6 +294,27 @@ validate_gas_fee() {
   fi
 }
 
+# The chain prices gas at 1ugnot per 1000 gas. A transaction that asks for
+# N gas has to pay at least ceil(N/1000) ugnot, so a fee that clears the
+# static range can still be refused by the chain. This check refuses it
+# before anything is signed.
+validate_gas_fee_covers_gas() {
+  local fee="$1" wanted="$2"
+  local fee_amount="${fee%ugnot}"
+  local wanted_amount="${wanted}"
+  case "$fee_amount" in
+    ''|*[!0-9]*) die "gas fee is not a number: $fee" ;;
+  esac
+  case "$wanted_amount" in
+    ''|*[!0-9]*) die "gas wanted is not a number: $wanted" ;;
+  esac
+  # ceil(wanted / 1000), computed with integer arithmetic.
+  local required=$(( (wanted_amount + 999) / 1000 ))
+  if [ "$fee_amount" -lt "$required" ]; then
+    die "gas fee $fee cannot cover gas wanted $wanted: the chain prices gas at 1ugnot per 1000 gas, so at least ${required}ugnot is required"
+  fi
+}
+
 validate_gas_wanted() {
   local wanted="$1" min="${2:-$LINTEL_GAS_WANTED_MIN}" max="${3:-$LINTEL_GAS_WANTED_MAX}"
   case "$wanted" in
@@ -344,6 +414,7 @@ deploy_package() {
   local deposit="${GNO_MAX_DEPOSIT:-$LINTEL_MAX_DEPOSIT_DEFAULT}"
   validate_gas_fee "$fee"
   validate_gas_wanted "$wanted" "$LINTEL_DEPLOY_GAS_WANTED_MIN" "$LINTEL_DEPLOY_GAS_WANTED_MAX"
+  validate_gas_fee_covers_gas "$fee" "$wanted"
   validate_max_deposit "$deposit"
 
   local -a args=(
@@ -395,6 +466,7 @@ call_realm_with_send() {
   local deposit="${GNO_CALL_MAX_DEPOSIT:-0ugnot}"
   validate_gas_fee "$fee"
   validate_gas_wanted "$wanted"
+  validate_gas_fee_covers_gas "$fee" "$wanted"
   validate_max_deposit "$deposit"
 
   local -a args=(

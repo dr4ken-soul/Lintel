@@ -5,6 +5,7 @@ import { dryRunCrossing } from '@/lib/onyx/actions';
 
 export interface InspectPanelProps {
   policyPackage: string;
+  treasuryPackage: string;
   codeExecutionDisabled: boolean;
   statuteIds: string[];
 }
@@ -16,10 +17,14 @@ export interface InspectPanelProps {
  * rows shown here are the rows the node returned. When the node refuses the
  * query the panel says so plainly instead of showing a verdict.
  */
-export function InspectPanel({ policyPackage, codeExecutionDisabled }: InspectPanelProps) {
+export function InspectPanel({
+  policyPackage,
+  treasuryPackage,
+  codeExecutionDisabled,
+}: InspectPanelProps) {
   const [agentAddr, setAgentAddr] = useState('');
   const [action, setAction] = useState('AgentPayout');
-  const [recipient, setRecipient] = useState('gno.land/r/deployer/treasury');
+  const [recipient, setRecipient] = useState(treasuryPackage);
   const [amount, setAmount] = useState('100000ugnot');
   const [result, setResult] = useState<Awaited<ReturnType<typeof dryRunCrossing>> | null>(null);
   const [error, setError] = useState('');

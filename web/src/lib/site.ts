@@ -46,11 +46,11 @@ export const STATUTES: StatuteSummary[] = [
     slug: 'recipient-allowlist',
     name: 'Recipient Allowlist',
     kind: 'RecipientAllowlist',
-    param: 'gno.land/r/deployer/treasury',
+    param: 'gno.land/r/<realm>/treasury',
     summary: 'Only listed recipients may be paid. Anything else is refused at the crossing.',
     haltCode: 'UNLISTED_RECIPIENT',
     predicate: 'recipient in allowlist',
-    params: ['gno.land/r/deployer/treasury'],
+    params: ['gno.land/r/<realm>/treasury'],
   },
   {
     slug: 'window-rate-cap',

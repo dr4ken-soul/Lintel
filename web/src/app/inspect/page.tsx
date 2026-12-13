@@ -82,6 +82,7 @@ export default async function InspectPage() {
           <RealmInspector defaultPath={plan.policyPackage} />
           <InspectPanel
             policyPackage={plan.policyPackage}
+            treasuryPackage={plan.treasuryPackage}
             codeExecutionDisabled={codeExecutionDisabled}
             statuteIds={[]}
           />

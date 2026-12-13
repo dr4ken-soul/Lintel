@@ -394,6 +394,49 @@ export class OnyxRpc {
  * client together with the URL that answered. When every endpoint fails, the
  * last transport error is thrown.
  */
+/**
+ * The approval state of every submitted package, as the chain sees it.
+ *
+ * The chain answers vm/qpkgmeta_json with the package status. A package that
+ * was submitted under the "inert" policy and has not been enabled yet is
+ * reported as inert and pending, with the reason. The state comes from the
+ * chain, never from the local manifest, so the report cannot claim an
+ * approval that did not happen.
+ */
+export async function readPackageStatuses(paths, { rpcUrls, rpcUrl, chainId, timeoutMs = 20000 } = {}) {
+  const rpc = await connectRpc({ rpcUrls, rpcUrl, chainId, timeoutMs });
+  const statuses = [];
+  for (const path of paths) {
+    try {
+      const { text } = await rpc.abciQuery('vm/qpkgmeta_json', path);
+      let meta = null;
+      try {
+        meta = JSON.parse(text);
+      } catch {
+        meta = { raw: text };
+      }
+      statuses.push({
+        path,
+        status: meta && typeof meta.status === 'string' ? meta.status : 'unknown',
+        pending: Boolean(meta && meta.pending),
+        reason: meta && typeof meta.reason === 'string' ? meta.reason : '',
+        height: meta && meta.height !== undefined ? meta.height : null,
+        error: '',
+      });
+    } catch (err) {
+      statuses.push({
+        path,
+        status: 'unreadable',
+        pending: false,
+        reason: '',
+        height: null,
+        error: err && err.message ? err.message : String(err),
+      });
+    }
+  }
+  return statuses;
+}
+
 export async function connectRpc({ rpcUrls, rpcUrl, chainId, timeoutMs = 20000 } = {}) {
   const urls = resolveRpcUrls({ rpcUrls, rpcUrl });
   let lastError = null;
@@ -416,11 +459,25 @@ export async function connectRpc({ rpcUrls, rpcUrl, chainId, timeoutMs = 20000 }
  * ------------------------------------------------------------------ */
 
 function parseCli(argv) {
-  const opts = { balance: false, address: '', rpcUrl: '', rpcUrls: [] };
+  const opts = {
+    balance: false,
+    packageStatus: false,
+    paths: '',
+    address: '',
+    rpcUrl: '',
+    rpcUrls: [],
+    chainId: '',
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--balance') opts.balance = true;
-    else if (arg === '--address') {
+    if (arg === '--balance') {
+      opts.balance = true;
+    } else if (arg === '--package-status') {
+      opts.packageStatus = true;
+    } else if (arg === '--paths') {
+      opts.paths = argv[i + 1] ?? '';
+      i += 1;
+    } else if (arg === '--address') {
       opts.address = argv[i + 1] ?? '';
       i += 1;
     } else if (arg === '--rpc-url') {
@@ -428,6 +485,9 @@ function parseCli(argv) {
       i += 1;
     } else if (arg === '--rpc-urls') {
       opts.rpcUrls = (argv[i + 1] ?? '').split(/[\s,]+/).filter(Boolean);
+      i += 1;
+    } else if (arg === '--chain-id') {
+      opts.chainId = argv[i + 1] ?? '';
       i += 1;
     } else throw new Error(`unknown argument: ${arg}`);
   }
@@ -437,6 +497,27 @@ function parseCli(argv) {
 const invokedDirectly = process.argv[1] && process.argv[1].endsWith('onyx-rpc.mjs');
 if (invokedDirectly) {
   const opts = parseCli(process.argv.slice(2));
+
+  if (opts.packageStatus) {
+    const pathsFile = opts.paths;
+    if (!pathsFile) {
+      console.error('usage: node scripts/lib/onyx-rpc.mjs --package-status --paths FILE');
+      process.exit(2);
+    }
+    const { readFileSync } = await import('node:fs');
+    const entries = JSON.parse(readFileSync(pathsFile, 'utf8'));
+    const statuses = await readPackageStatuses(
+      entries.map((entry) => (Array.isArray(entry) ? entry[1] : entry)),
+      { rpcUrls: opts.rpcUrls, rpcUrl: opts.rpcUrl, chainId: opts.chainId },
+    );
+    for (const entry of statuses) {
+      const match = entries.find((item) => (Array.isArray(item) ? item[1] : item) === entry.path);
+      const key = match ? (Array.isArray(match) ? match[0] : match) : entry.path;
+      const state = entry.pending ? 'pending' : 'not-pending';
+      console.log([key, entry.status, state, entry.reason || entry.error || ''].join('\t'));
+    }
+    process.exit(0);
+  }
   if (!opts.balance || !opts.address) {
     console.error(
       'usage: node scripts/lib/onyx-rpc.mjs --balance --address g1... [--rpc-url URL] [--rpc-urls "URL URL"]',

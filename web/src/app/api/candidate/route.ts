@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { OnyxRpc, OnyxRpcError, RPC_CODE_EXEC_DISABLED } from '@/lib/gno/client';
-import { POLICY_PACKAGE } from '@/lib/gno/server';
+import { loadDeploymentPlan } from '@/lib/deployment';
 import {
   buildDryRunActionExpression,
   buildSimulateCheckExpression,
@@ -24,8 +24,6 @@ const CandidateRequest = z.object({
   unlistedRecipient: z.string().max(200),
 });
 
-const TREASURY_PACKAGE = process.env.GNO_TREASURY_PACKAGE ?? 'gno.land/r/deployer/treasury';
-
 export async function POST(request: Request) {
   let body: unknown;
   try {
@@ -42,14 +40,28 @@ export async function POST(request: Request) {
     );
   }
 
+  const plan = loadDeploymentPlan();
+  const policyPackage = plan.policyPackage;
+  const treasuryPackage = plan.treasuryPackage;
+  if (!policyPackage || !treasuryPackage) {
+    return NextResponse.json(
+      {
+        error: 'this deployment carries no package paths: the deployment manifest was not readable here',
+        code: 'NO_DEPLOYMENT',
+      },
+      { status: 503 },
+    );
+  }
+
   const rpc = new OnyxRpc({
-    rpcUrl: process.env.GNO_RPC_URL ?? 'https://rpc.onyx.testnets.gno.land:443',
-    chainId: process.env.GNO_CHAIN_ID ?? 'onyx-1',
+    rpcUrl: plan.rpcUrl,
+    rpcUrls: plan.rpcUrls,
+    chainId: plan.chainId,
   });
 
   let vaultBalanceBefore: number;
   try {
-    const payload = await rpc.qeval(TREASURY_PACKAGE, 'Total()');
+    const payload = await rpc.qeval(treasuryPackage, 'Total()');
     const total = parseLiveNumericAmount(payload);
     if (total === null || total < 0) {
       return NextResponse.json(
@@ -82,23 +94,23 @@ export async function POST(request: Request) {
     try {
       const policyExpression = attempt.scenario === 'window'
         ? buildSimulateCheckWithSpentExpression(
-            TREASURY_PACKAGE,
-            attempt.agentAddr,
-            attempt.action,
-            attempt.recipient,
-            attempt.amount,
-            attempt.vaultBalanceBefore,
-            attempt.windowSpent,
-          )
+          treasuryPackage,
+          attempt.agentAddr,
+          attempt.action,
+          attempt.recipient,
+          attempt.amount,
+          attempt.vaultBalanceBefore,
+          attempt.windowSpent,
+        )
         : buildSimulateCheckExpression(
-            TREASURY_PACKAGE,
-            attempt.agentAddr,
-            attempt.action,
-            attempt.recipient,
-            attempt.amount,
-            attempt.vaultBalanceBefore,
-          );
-      const policyPayload = await rpc.qeval(POLICY_PACKAGE, policyExpression);
+          treasuryPackage,
+          attempt.agentAddr,
+          attempt.action,
+          attempt.recipient,
+          attempt.amount,
+          attempt.vaultBalanceBefore,
+        );
+      const policyPayload = await rpc.qeval(policyPackage, policyExpression);
       const rows = parseAuditRows(policyPayload);
       if (rows.length === 0) {
         evaluated.push({
@@ -122,7 +134,7 @@ export async function POST(request: Request) {
       }
 
       const treasuryPayload = await rpc.qeval(
-        TREASURY_PACKAGE,
+        treasuryPackage,
         buildDryRunActionExpression(
           attempt.agentAddr,
           attempt.action,

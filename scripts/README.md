@@ -8,6 +8,7 @@ Onyx testnet (`chain id onyx-1`).
 | `deploy-onyx.sh` | Deploys the pure package, then the policy realm, then the treasury realm. |
 | `seed-onyx.sh` | Registers the three statute sections, produces one allowed and one recorded refused receipt, writes the manifest. |
 | `verify-live.mjs` | Strict live checks: `status`, `vm/qfile`, `vm/qfuncs`, `vm/qeval`, `vm/qrender` for every package, plus the statute sections and the receipt ledger. |
+| `approve-onyx.sh` | Builds the approval transaction that enables the parked packages, for the chain's package approver. `--status` reports the approval state, `--dry-run` simulates it, `--broadcast` signs and sends it. |
 | `manifest.mjs` | Manifest tooling: `init`, `show`, `update`. |
 | `check-secrets.sh` | Pre-commit guard: no secret, keybase or key material is tracked. |
 | `lib/onyx.sh` | Shared shell helpers (env loading, temp keybase, scrub, tx calls). |
@@ -140,6 +141,47 @@ run went to an approved Onyx endpoint (the official node or the BonyNode
 alternative) or when `LINTEL_MANIFEST` names the file explicitly. A run against
 any other endpoint cannot attest a deployment, so the record goes to a
 temporary file and the committed manifest is left untouched.
+
+## Enabling the parked packages
+
+Onyx runs the `inert` code-submission policy. A submitted package is stored
+inert: it is not typechecked, not executed and not importable. The chain's
+`pkg_approvers` param decides who may enable it, and a `MsgEnablePackage` is
+accepted only when its signer is in that list.
+
+The Onyx genesis lists exactly one approver, the gpao approvals oracle
+(`g1yaee4f2qt8yyzse54wq7r897ndupnvxcyl6adz`). The deployer account that
+submitted the packages is not an approver, so a creator-signed approval is
+refused by the chain with:
+
+```
+std.UnauthorizedError: address <deployer> is not a pkg approver
+```
+
+That refusal is the chain enforcing its own policy. `scripts/approve-onyx.sh`
+does the only correct thing: it builds the approval the chain expects, so
+the approver can sign and send it.
+
+```sh
+# the approval state of every submitted package, read from the chain
+scripts/approve-onyx.sh --status
+
+# build and simulate the approval, broadcast nothing
+GNO_APPROVER_MNEMONIC=... scripts/approve-onyx.sh --dry-run
+
+# sign and broadcast the approvals (the approver key)
+GNO_APPROVER_MNEMONIC=... scripts/approve-onyx.sh --broadcast
+```
+
+The approval names the source it approves (`-pkgdir`) and the height the
+package was submitted at (`-pkg-height`), so the chain re-checks exactly the
+bytes that were submitted. A generic approval is refused by the chain.
+
+The package paths, the submission heights and the source hashes all come from
+the deployment manifest, so no namespace or height is written into the
+script. The approver key is a different key from the deployer key, it lives
+only in a throwaway keybase outside the repository, and the mnemonic is piped
+on stdin and never logged or committed.
 
 ## Seed plan
 

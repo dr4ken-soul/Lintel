@@ -1,5 +1,5 @@
 {
-  "name": "lintel-web",
+  "name": "web",
   "version": "1.0.0",
   "private": true,
   "description": "Lintel \u2014 Living Statute Sheet and Customs Crossing Ledger web app (Next.js 15 App Router)",
