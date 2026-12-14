@@ -1,7 +1,8 @@
 # Lintel — hackathon demo video (production package)
 
 Final film: `out/lintel-demo.mp4` — 1920×1080, 30fps, H.264 + AAC, 110.5s.
-Branch: `demo-video` (not pushed, not merged, nothing deployed).
+Watch it on YouTube: https://youtu.be/Nzpmjq8Fmp0
+Branch: `demo-video` (pushed to GitHub; not merged into `main`, nothing deployed to Vercel).
 
 ## Layout
 

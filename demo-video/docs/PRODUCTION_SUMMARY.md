@@ -11,6 +11,10 @@ defect found in stills was fixed before the frame render, and two spacing
 defects (late second line in S2, return-arrow target in S6) were fixed and
 re-verified at full resolution.
 
+Published on YouTube: https://youtu.be/Nzpmjq8Fmp0 (uploaded by the project
+owner from `out/lintel-demo.mp4`; the unmodified rendered file stays in this
+package for download and reuse).
+
 ## Files read from Motion-Design-Studio (complete list)
 
 Cloned from https://github.com/dr4ken-soul/Motion-Design-Studio and read

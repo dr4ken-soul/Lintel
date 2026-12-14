@@ -4,6 +4,16 @@ Lintel turns a plain-language rule into a living onchain statute on the Gno
 **Onyx** testnet, and records every crossing that the policy realm judged in
 a customs crossing ledger.
 
+## Demo video
+
+Watch the hackathon demo on YouTube: https://youtu.be/Nzpmjq8Fmp0
+
+The film (110.5s, 1920×1080) shows a 900,000 ugnot payout halted on
+clause `01-amount-cap` before any coin moves, and every judgement leaving
+a receipt in the crossings ledger. The production package (final MP4,
+deterministic HTML source, narration, music, SFX, credits and re-render
+instructions) lives in `demo-video/` on the `demo-video` branch.
+
 The repository is a **monorepo**. The product is the Next.js app in `web/`;
 the Onyx deployment and verification tooling lives in `scripts/`.
 
